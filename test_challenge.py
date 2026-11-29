@@ -52,6 +52,7 @@ def wallet(page):
 
 
 def main():
+    check_only = "--check-only" in sys.argv
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(PROFILE, channel="chrome",
                                                    headless=False, no_viewport=True)
@@ -80,9 +81,12 @@ def main():
         hit = [w for w in LOCK_WORDS if w in body]
         if hit:
             print("!! 仍在冷却，提示包含: %s" % hit)
-            print("   不点领取，直接退出")
             ctx.close()
             return 3
+        if check_only:
+            print("冷却已解除")
+            ctx.close()
+            return 0
 
         btn = page.locator('button[aria-label*="整点补给"]').filter(has_text="领取")
         if btn.count() == 0:

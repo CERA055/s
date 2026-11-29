@@ -94,10 +94,15 @@ def main():
         print("  %s 现在不可领，退出" % label)
         return 0
 
-    common = dict(headless=False, no_viewport=True)
+    # 去掉两个最显眼的自动化指纹：
+    #   --no-sandbox                                   无沙箱，bot 检测的经典特征
+    #   --disable-blink-features=AutomationControlled  Chrome 会为它弹"不受支持的标记"横幅
+    # patchright 默认会自己加上这两个，必须显式剔除。
+    CLEAN_ARGS = ["--no-sandbox", "--disable-blink-features=AutomationControlled"]
+    common = dict(headless=False, no_viewport=True,
+                  ignore_default_args=CLEAN_ARGS)
     if ENGINE == "playwright":
-        common.update(args=["--disable-blink-features=AutomationControlled"],
-                      ignore_default_args=["--enable-automation"])
+        common.update(args=[], ignore_default_args=["--enable-automation"] + CLEAN_ARGS)
 
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(PROFILE, channel="chrome", **common)
