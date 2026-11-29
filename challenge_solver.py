@@ -60,36 +60,67 @@ def png_bytes(data_url):
     return base64.b64decode(data_url.split(",", 1)[1])
 
 
-def symmetry_deviation(img_bytes):
-    """返回 (最正立的角度, 对称差异)。
+import cv2 as _cv2
 
-    纯对称性有 180° 周期：转过 180° 后镜像差异同样小，但图案是倒的。
-    所以先用对称性筛出候选，再用「上部比下部宽」挑出真正正立的那个。
+TEMPLATE_PATH = os.path.join(HERE, "seal_upright_template.png")
+_TEMPLATE_MASK = None
+
+
+def _red_mask_img(im):
+    """取最大红色连通块（猫头本体），排除棕色外圈与背景。"""
+    a = np.array(im.convert("RGB")).astype(int)
+    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    m = ((r > 110) & (r - g > 80) & (r - b > 80) & (b < 100)).astype(np.uint8)
+    n, lab, stats, _ = _cv2.connectedComponentsWithStats(m, 8)
+    if n > 1:
+        i = 1 + int(np.argmax(stats[1:, _cv2.CC_STAT_AREA]))
+        m = (lab == i).astype(np.uint8)
+    return m
+
+
+def _load_template():
+    global _TEMPLATE_MASK
+    if _TEMPLATE_MASK is None:
+        if not os.path.exists(TEMPLATE_PATH):
+            return None
+        _TEMPLATE_MASK = _red_mask_img(Image.open(TEMPLATE_PATH).convert("RGB"))
+    return _TEMPLATE_MASK
+
+
+def symmetry_deviation(img_bytes, step=2):
+    """返回 (需要顺时针旋转的角度, 1-IoU)。
+
+    名称沿用旧的调用方，但实现已换成模板匹配 —— 与正立模板 IoU 最高者即答案。
     """
-    im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-    arr = np.array(im)
-    r, g, b = arr[:, :, 0].astype(int), arr[:, :, 1].astype(int), arr[:, :, 2].astype(int)
-    mask = ((r > 120) & (r - g > 90) & (r - b > 90) & (b < 95))
-    if mask.sum() < 150:
-        mask = ((r > 100) & (r - g > 45) & (r - b > 45))
-    if mask.sum() < 150:
+    tmpl = _load_template()
+    if tmpl is None:
         return None
-    m8 = Image.fromarray((mask.astype(np.uint8)) * 255)
+    try:
+        im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    except Exception:
+        return None
 
-    cands = []
-    for deg in range(0, 180, 2):
-        rot = np.array(m8.rotate(-deg, resample=Image.BILINEAR, fillcolor=0))
-        sym = float(np.abs(rot.astype(int) - np.fliplr(rot).astype(int)).mean())
-        h = rot.shape[0] // 2
-        top = float(rot[:h].sum())
-        bot = float(rot[h:].sum())
-        up = 1 if top > bot else 0
-        cands.append((sym, deg, up, top, bot))
-
-    cands.sort(key=lambda x: x[0])
-    pool = cands[:max(3, len(cands) // 6)]        # 对称性最好的那一小撮
-    upright = [c for c in pool if c[2] == 1]
-    best = upright[0] if upright else pool[0]
+    best = (1e9, 0)
+    for deg in range(0, 360, step):
+        rot = _red_mask_img(im.rotate(-deg, resample=Image.BICUBIC,
+                                     fillcolor=(240, 235, 220)))
+        inter = int((rot & tmpl).sum())
+        union = int((rot | tmpl).sum())
+        iou = (inter / union) if union else 0.0
+        score = 1.0 - iou
+        if score < best[0]:
+            best = (score, deg)
+    # 在最优附近细化 1°
+    lo = max(0, best[1] - step)
+    for deg in range(lo, lo + 2 * step + 1):
+        d = deg % 360
+        rot = _red_mask_img(im.rotate(-d, resample=Image.BICUBIC,
+                                     fillcolor=(240, 235, 220)))
+        inter = int((rot & tmpl).sum())
+        union = int((rot | tmpl).sum())
+        iou = (inter / union) if union else 0.0
+        if 1.0 - iou < best[0]:
+            best = (1.0 - iou, d)
     return float(best[1]), float(best[0])
 
 
