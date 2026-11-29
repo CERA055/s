@@ -35,6 +35,14 @@ COOKIE_FILE = os.path.join(HERE, "cookie.txt")
 BASE = "https://casino.soliumbra.com"
 API = BASE + "/api"
 
+# 站点自研「微试炼」的题解器（朱印归正 / 拂尘扫灰 / 摇签寻吉）
+sys.path.insert(0, HERE)
+try:
+    import challenge_solver as CS
+except Exception as _e:
+    print("  [warn] challenge_solver 不可用: %s" % _e)
+    CS = None
+
 LABELS = {"daily": "每日签到", "hourly": "整点补给",
           "relief": "救济金", "copper": "游乐铜板"}
 
