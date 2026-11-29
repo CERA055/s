@@ -292,3 +292,86 @@ cron :07 唤醒 → daemon 跑 05:xx~10:xx → 期间自己领 5-6 次
 所有 `soliumbra*` 已重命名为 `s*`：目录 `s/`、主脚本 `s_claim.py`、
 仓库 `CERA055/s`（public）、secret `S_COOKIE`、计划任务 `SClaim`。
 只有目标域名 `casino.soliumbra.com` 保留原样。
+---
+
+## 十四、站点自研「微试炼」（2026-11-29 上线）
+
+Cloudflare Turnstile 之外，站点又加了一层自己的挑战，弹窗标题统一是
+「小猫神突击查岗 · 微试炼」，限时 13~15 秒（顶部那条"线香"就是倒计时）。
+
+已探明 4 种题型：
+
+| 题型 | 结构 | 判定方式 |
+|---|---|---|
+| **朱印归正** | `canvas.st-seal-canvas` (128×128) + `div[role=slider][aria-valuemin=0][aria-valuemax=1000]` | 拖滑块把猫脸扶正，**松手时判定** |
+| **拂尘扫灰** | `div.st-scrub-box > img` + 计数器「已拂开 N / 6」 | 在画卷上擦 6 次 |
+| **摇签寻吉** | `span.st-target-chip`（壹→贰→叁）+ `img.st-scene-box` (base64 画卷) | 按顺序点画卷里的对应物件 |
+| **投喂鱼干** | 未取到 DOM | 拖拽 |
+
+### 关键设计：拖动中测量，松手前不判定
+
+朱印归正的滑块拖动时 canvas 实时重绘，但判定只在 `mouse.up()` 那一瞬。
+所以可以 `mouse.down()` 后一路拖、一路 `canvas.toDataURL()` 取图算角度，
+找到最正的位置再 `up()` —— **全程零试错成本**。
+
+角度用"对称性扫描"：把深红掩码（排除棕色外框）按不同角度旋转，
+取左右镜像差异最小的角度。在样本上稳定收敛到 51~55°，差异值 7.51（最差 22.86）。
+
+### 摇签寻吉的画卷识别
+
+画卷 280×168，5~6 个物件随机摆在固定槽位，另有三团低饱和灰影作干扰。
+用「饱和度筛候选 + 颜色/形状分类」，在 challenge_03 上 5/5 命中：
+
+| 物件 | 判别特征 |
+|---|---|
+| 铜钱 | red > 0.30（橙红圆环） |
+| 铜铃 | 0.10 < red ≤ 0.30（棕身 + 红顶珠） |
+| 骰子 | white > 0.06 且 0.85 ≤ 长宽比 ≤ 1.25 |
+| 鱼干 | val < 105（最暗、细长） |
+| 葫芦 | 长宽比 < 0.85 且 val > 140（最亮） |
+| 令牌 | green > 0.45（绿牌） |
+
+识别出坐标后，**必须在一次 `page.evaluate` 里连点**：
+
+```js
+for (const [rx, ry] of pts) {
+  for (const t of ['pointerdown','pointerup','click']) {
+    img.dispatchEvent(new PointerEvent(t, {clientX, clientY, bubbles:true}));
+  }
+}
+```
+
+三次点击全在同一个 tick 内，总耗时 < 50ms。
+
+**为什么不能用鼠标逐个点**：通过 MCP/CUA 每次点击是一次工具往返，约 2 秒，
+3 次就是 6 秒，而限时只有 5~13 秒——物理上做不完。
+
+### 冷却机制（踩过的坑）
+
+连续失手会触发：「没领到：试炼失手次数过多，请稍歇片刻再来」，**持续 30 分钟以上**。
+冷却期内每点一次领取都会继续累计，所以 `gui_claim.py` 里加了守卫：
+
+```python
+LOCK_WORDS = ("失手次数", "稍歇", "冷却中", "试炼失手")
+if any(w in page_body): 直接跳过本轮，不点
+```
+
+换一题（「换一题」/「再来一题」）**也算一次失手**，所以不要为了摸题库猛点。
+
+### 顺带修掉的自动化指纹
+
+patchright 默认会给 Chrome 加两个 flag，都是明显的 bot 特征：
+
+| flag | 问题 |
+|---|---|
+| `--no-sandbox` | 无沙箱，bot 检测的经典信号 |
+| `--disable-blink-features=AutomationControlled` | **Chrome 会直接弹横幅**"您使用的是不受支持的命令行标记" |
+
+两个都要显式剔除：
+
+```python
+ignore_default_args=["--no-sandbox",
+                     "--disable-blink-features=AutomationControlled"]
+```
+
+`--remote-debugging-port` 去不掉（Playwright 依赖它），但它只监听 localhost，网页 JS 探不到。

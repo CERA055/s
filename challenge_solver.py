@@ -190,7 +190,7 @@ def solve_scrub(page, verbose=True):
     sc = st["scene"]
     if verbose:
         print("    [scrub] 画卷 %.0fx%.0f" % (sc["w"], sc["h"]))
-    rows = (0.3, 0.5, 0.7, 0.4, 0.6)
+    rows = (0.25, 0.45, 0.65, 0.85, 0.35, 0.55, 0.75)
     for ry in rows:
         y = sc["y"] + sc["h"] * ry
         page.mouse.move(sc["x"] + 12, y)
