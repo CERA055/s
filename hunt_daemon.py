@@ -135,8 +135,19 @@ def main():
             st = page.evaluate(DUMP_JS)
             if not st.get("ok"):
                 print("  点击后无弹窗 → 失手过多，等 5 分钟再试", flush=True)
-                page.wait_for_timeout(5 * 60 * 1000)
-                reload_wallet(page)
+                try:
+                    page.wait_for_timeout(5 * 60 * 1000)
+                except Exception:
+                    print("  等待期间页面被关，重建", flush=True)
+                    try:
+                        page = ctx.new_page()
+                    except Exception as _e:
+                        print("  无法新建页面，退出:", _e, flush=True)
+                        break
+                try:
+                    reload_wallet(page)
+                except Exception:
+                    pass
                 continue
 
             title = st.get("title") or "(无)"
