@@ -113,7 +113,7 @@ def main():
 
         # 解不了就换一题，最多换 3 次
         if not handled:
-            for attempt in range(3):
+            for attempt in range(20):
                 acted = False
                 for sel in ('.st-refresh-btn', 'button:has-text("再来一题")'):
                     loc = page.locator(sel)
@@ -129,6 +129,13 @@ def main():
                     break
                 print("  换一题（第 %d 次）…" % (attempt + 1))
                 page.wait_for_timeout(2000)
+                try:
+                    _b = page.locator("body").inner_text(timeout=4000)
+                except Exception:
+                    _b = ""
+                if _hourly_locked(_b):
+                    print("  换题已触发冷却，停止")
+                    break
                 handled, kind = C.solve_challenge(page, verbose=True)
                 print("  解题: handled=%s kind=%s" % (handled, kind))
                 if handled:

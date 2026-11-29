@@ -180,7 +180,7 @@ def main():
             if CS is not None:
                 handled, kind = CS.solve_challenge(page, verbose=True)
                 if not handled:
-                    for attempt in range(3):
+                    for attempt in range(20):
                         acted = False
                         for sel in ('.st-refresh-btn', 'button:has-text("再来一题")'):
                             loc = page.locator(sel)
