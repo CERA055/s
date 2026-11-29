@@ -46,7 +46,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb fonts-noto-cjk
-          pip install --quiet patchright requests numpy pillow
+          pip install --quiet patchright requests numpy pillow opencv-python-headless
 
       - name: 整点补给
         continue-on-error: true      # 单独失败不能挡住下面的 daily
