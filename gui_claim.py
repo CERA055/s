@@ -153,7 +153,33 @@ def main():
             target.scroll_into_view_if_needed()
             page.wait_for_timeout(500)
             target.click(timeout=15000)
-            print("  已点击，等 %d 秒（Turnstile 若弹窗会在真实浏览器里自动过）…" % args.wait)
+            print("  已点击，等 %d 秒…" % args.wait)
+            page.wait_for_timeout(3000)
+
+            # ---- 站点自研的「微试炼」 ----
+            # 已支持 朱印归正 / 拂尘扫灰；解不了就换一题，最多换 3 次。
+            if CS is not None:
+                handled, kind = CS.solve_challenge(page, verbose=True)
+                if not handled:
+                    for attempt in range(3):
+                        acted = False
+                        for sel in ('.st-refresh-btn', 'button:has-text("再来一题")'):
+                            loc = page.locator(sel)
+                            if loc.count():
+                                try:
+                                    loc.first.click(timeout=5000)
+                                    acted = True
+                                    break
+                                except Exception:
+                                    pass
+                        if not acted:
+                            print("  换题入口没了，放弃")
+                            break
+                        print("  换一题（第 %d 次）…" % (attempt + 1))
+                        page.wait_for_timeout(2000)
+                        handled, kind = CS.solve_challenge(page, verbose=True)
+                        if handled:
+                            break
 
             # patchright 的 profile 太新，CF 会给交互式验证框。
             # CDP 派发的鼠标事件 isTrusted=true，点它有机会过。
