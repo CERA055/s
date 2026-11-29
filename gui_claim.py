@@ -181,7 +181,14 @@ def main():
             if CS is not None:
                 _st = CS.grab(page)
                 if not _st.get("ok"):
-                    print("  点击后没有挑战弹窗 → 失手过多，本轮放弃")
+                    # 没有弹窗不一定是失败：冷却刚解除时点击会直接发放。
+                    # 先查余额再下结论（实测 00:05 那次就是直接到账）。
+                    page.wait_for_timeout(1500)
+                    _cur = api_wallet()
+                    if _cur and not _cur.get(avail_key, True):
+                        print("  没有弹窗但钱已到账！赠金 %s" % _cur.get("bonusBalance"))
+                        return 0
+                    print("  点击后没有挑战弹窗，且余额未变 → 本轮放弃")
                     return 3
             print("  已点击，等 %d 秒…" % args.wait)
             page.wait_for_timeout(3000)
