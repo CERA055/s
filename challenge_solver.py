@@ -236,10 +236,18 @@ def solve_seal(page, verbose=True):
 
         # 停在最佳位置
         tx = x_start + (x_end - x_start) * f_best
-        page.mouse.move(tx, y, steps=10)
-        page.wait_for_timeout(250)
+        page.mouse.move(tx, y, steps=12)
+        # 松手前多停一会儿：让 canvas 重绘稳定，也让站点手势识别认定"已停稳"
+        page.wait_for_timeout(600)
+        # 松手前再确认一次角度
+        _pre = grab(page)
+        _pre_png = png_bytes(_pre.get("canvas"))
+        if _pre_png:
+            _r2 = symmetry_deviation(_pre_png)
+            if _r2 and verbose:
+                print("    [seal] 松手前实测偏差 %.0f°" % _r2[0])
         page.mouse.up()
-        page.wait_for_timeout(1400)
+        page.wait_for_timeout(2200)
 
         # 松手后必须验证真的过关，否则算失败（之前会假成功，导致上层不换题）
         chk = page.evaluate('''() => {
