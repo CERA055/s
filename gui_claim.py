@@ -34,28 +34,21 @@ PROFILE = os.path.join(HERE, ".browser")
 COOKIE_FILE = os.path.join(HERE, "cookie.txt")
 BASE = "https://casino.soliumbra.com"
 
-def _hourly_locked(body):
-    """只看「整点补给」那一段的提示，不要被 daily 的「冷却中」误伤。"""
-    lines = [l.strip() for l in body.split(chr(10))]
-    for i, ln in enumerate(lines):
-        if ln == "整点补给" or ln.startswith("整点补给"):
-            seg = " ".join(lines[i:i + 8])
-            if "失手" in seg or "没领到" in seg:
-                return True
-    return False
+def _hourly_locked(text):
+    """在「整点补给」到「救济金」之间的片段里找失败提示。
 
-API = BASE + "/api"
+    用 textContent 而不是 inner_text —— 实测 inner_text() 会漏掉
+    「没领到：试炼失手次数过多」这行（它在伪元素/特殊布局里）。
+    """
+    if not text:
+        return False
+    i = text.find("整点补给")
+    if i < 0:
+        return False
+    j = text.find("救济金", i)
+    seg = text[i:j if j > i else i + 400]
+    return ("失手" in seg) or ("没领到" in seg)
 
-# 站点自研「微试炼」的题解器（朱印归正 / 拂尘扫灰 / 摇签寻吉）
-sys.path.insert(0, HERE)
-try:
-    import challenge_solver as CS
-except Exception as _e:
-    print("  [warn] challenge_solver 不可用: %s" % _e)
-    CS = None
-
-LABELS = {"daily": "每日签到", "hourly": "整点补给",
-          "relief": "救济金", "copper": "游乐铜板"}
 
 
 def load_cookies():
@@ -142,7 +135,7 @@ def main():
             # 继续计入失手，所以先读页面提示，命中就直接收手，绝不点。
             LOCK_WORDS = ("失手次数", "稍歇", "冷却中", "试炼失手")
             try:
-                body = page.locator("body").inner_text(timeout=5000)
+                body = page.evaluate("() => document.body.textContent || ''")
             except Exception:
                 body = ""
             hit = ["locked"] if _hourly_locked(body) else []
@@ -172,6 +165,13 @@ def main():
             target.scroll_into_view_if_needed()
             page.wait_for_timeout(500)
             target.click(timeout=15000)
+            page.wait_for_timeout(3000)
+            # 硬信号：点了却没弹挑战 = 服务端拒绝（失手过多）
+            if CS is not None:
+                _st = CS.grab(page)
+                if not _st.get("ok"):
+                    print("  点击后没有挑战弹窗 → 失手过多，本轮放弃")
+                    return 3
             print("  已点击，等 %d 秒…" % args.wait)
             page.wait_for_timeout(3000)
 
@@ -197,7 +197,7 @@ def main():
                         print("  换一题（第 %d 次）…" % (attempt + 1))
                         page.wait_for_timeout(2000)
                         try:
-                            _b = page.locator("body").inner_text(timeout=4000)
+                            _b = page.evaluate("() => document.body.textContent || ''")
                         except Exception:
                             _b = ""
                         if _hourly_locked(_b):

@@ -1,0 +1,389 @@
+{
+  "title": "投喂鱼干 · 领整点补给",
+  "chips": [],
+  "hint": "等小鱼干正好荡到下方小猫嘴边时，点一下「松钩投喂」。",
+  "buttons": [
+    "换一题",
+    "松钩投喂！"
+  ],
+  "canvas": 1,
+  "geo": [
+    {
+      "tag": "DIV",
+      "cls": "wallet-dialog-head",
+      "role": "",
+      "aria": "",
+      "txt": "小猫神突击查岗 · 第 1 / 2 关\n投喂鱼干 · 领整点补给",
+      "rect": [
+        368,
+        352,
+        358,
+        47
+      ]
+    },
+    {
+      "tag": "DIV",
+      "cls": "paper-title",
+      "role": "",
+      "aria": "",
+      "txt": "小猫神突击查岗 · 第 1 / 2 关\n投喂鱼干 · 领整点补给",
+      "rect": [
+        368,
+        352,
+        239,
+        47
+      ]
+    },
+    {
+      "tag": "SPAN",
+      "cls": "eyebrow",
+      "role": "",
+      "aria": "",
+      "txt": "小猫神突击查岗 · 第 1 / 2 关",
+      "rect": [
+        368,
+        352,
+        239,
+        16
+      ]
+    },
+    {
+      "tag": "H2",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "投喂鱼干 · 领整点补给",
+      "rect": [
+        368,
+        371,
+        239,
+        28
+      ]
+    },
+    {
+      "tag": "BUTTON",
+      "cls": "btn-icon wallet-dialog-close",
+      "role": "",
+      "aria": "关闭窗口",
+      "txt": "",
+      "rect": [
+        693,
+        349,
+        36,
+        36
+      ]
+    },
+    {
+      "tag": "svg",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        702,
+        358,
+        18,
+        18
+      ]
+    },
+    {
+      "tag": "path",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        707,
+        362,
+        9,
+        9
+      ]
+    },
+    {
+      "tag": "path",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        707,
+        362,
+        9,
+        9
+      ]
+    },
+    {
+      "tag": "DIV",
+      "cls": "wallet-dialog-body",
+      "role": "",
+      "aria": "",
+      "txt": "17s\n换一题\n松钩投喂！\n\n等小鱼干正好荡到下方小猫嘴边时，点一下「松钩投喂」",
+      "rect": [
+        368,
+        415,
+        358,
+        309
+      ]
+    },
+    {
+      "tag": "DIV",
+      "cls": "st-dialog-body",
+      "role": "",
+      "aria": "",
+      "txt": "17s\n换一题\n松钩投喂！\n\n等小鱼干正好荡到下方小猫嘴边时，点一下「松钩投喂」",
+      "rect": [
+        368,
+        415,
+        358,
+        309
+      ]
+    },
+    {
+      "tag": "DIV",
+      "cls": "st-topbar",
+      "role": "",
+      "aria": "",
+      "txt": "17s\n换一题",
+      "rect": [
+        368,
+        415,
+        358,
+        30
+      ]
+    },
+    {
+      "tag": "DIV",
+      "cls": "st-incense-bar",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        368,
+        427,
+        221,
+        5
+      ]
+    },
+    {
+      "tag": "DIV",
+      "cls": "st-incense-fill",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        368,
+        427,
+        211,
+        5
+      ]
+    },
+    {
+      "tag": "SPAN",
+      "cls": "st-timer numeral",
+      "role": "",
+      "aria": "",
+      "txt": "17s",
+      "rect": [
+        599,
+        420,
+        45,
+        18
+      ]
+    },
+    {
+      "tag": "BUTTON",
+      "cls": "btn btn-quiet is-small st-refresh-btn",
+      "role": "",
+      "aria": "",
+      "txt": "换一题",
+      "rect": [
+        653,
+        415,
+        73,
+        30
+      ]
+    },
+    {
+      "tag": "svg",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        663,
+        423,
+        14,
+        14
+      ]
+    },
+    {
+      "tag": "path",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        665,
+        425,
+        10,
+        5
+      ]
+    },
+    {
+      "tag": "path",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        673,
+        425,
+        3,
+        3
+      ]
+    },
+    {
+      "tag": "path",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        665,
+        430,
+        10,
+        5
+      ]
+    },
+    {
+      "tag": "path",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        665,
+        432,
+        3,
+        3
+      ]
+    },
+    {
+      "tag": "SPAN",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "换一题",
+      "rect": [
+        681,
+        420,
+        35,
+        18
+      ]
+    },
+    {
+      "tag": "DIV",
+      "cls": "st-stage st-pendulum",
+      "role": "",
+      "aria": "",
+      "txt": "松钩投喂！\n\n等小鱼干正好荡到下方小猫嘴边时，点一下「松钩投喂」。",
+      "rect": [
+        368,
+        460,
+        358,
+        264
+      ]
+    },
+    {
+      "tag": "DIV",
+      "cls": "st-pendulum-box",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        391,
+        460,
+        312,
+        182
+      ]
+    },
+    {
+      "tag": "CANVAS",
+      "cls": "st-pendulum-canvas",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        392,
+        461,
+        310,
+        180
+      ]
+    },
+    {
+      "tag": "BUTTON",
+      "cls": "btn btn-brass st-feed-btn",
+      "role": "",
+      "aria": "",
+      "txt": "松钩投喂！",
+      "rect": [
+        391,
+        652,
+        312,
+        46
+      ]
+    },
+    {
+      "tag": "svg",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        498,
+        667,
+        16,
+        16
+      ]
+    },
+    {
+      "tag": "path",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "",
+      "rect": [
+        500,
+        668,
+        13,
+        13
+      ]
+    },
+    {
+      "tag": "SPAN",
+      "cls": "",
+      "role": "",
+      "aria": "",
+      "txt": "松钩投喂！",
+      "rect": [
+        522,
+        663,
+        74,
+        24
+      ]
+    },
+    {
+      "tag": "P",
+      "cls": "st-hint",
+      "role": "",
+      "aria": "",
+      "txt": "等小鱼干正好荡到下方小猫嘴边时，点一下「松钩投喂」。",
+      "rect": [
+        397,
+        707,
+        300,
+        17
+      ]
+    }
+  ]
+}

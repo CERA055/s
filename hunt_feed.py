@@ -24,6 +24,22 @@ COOKIE_FILE = os.path.join(HERE, "cookie.txt")
 OUT = os.path.join(HERE, "feed_hunt")
 BASE = "https://casino.soliumbra.com"
 
+def _hourly_locked(text):
+    """在「整点补给」到「救济金」之间的片段里找失败提示。
+
+    用 textContent 而不是 inner_text —— 实测 inner_text() 会漏掉
+    「没领到：试炼失手次数过多」这行（它在伪元素/特殊布局里）。
+    """
+    if not text:
+        return False
+    i = text.find("整点补给")
+    if i < 0:
+        return False
+    j = text.find("救济金", i)
+    seg = text[i:j if j > i else i + 400]
+    return ("失手" in seg) or ("没领到" in seg)
+
+
 DUMP_JS = """
 () => {
   const dlg = document.querySelector('dialog[open]') || document.querySelector('[role="dialog"]');
@@ -75,7 +91,7 @@ def load_cookies():
 
 def locked(page):
     try:
-        b = page.locator("body").inner_text(timeout=4000)
+        b = page.evaluate("() => document.body.textContent || ''")
     except Exception:
         return False
     lines = [l.strip() for l in b.split("\n")]
@@ -171,8 +187,11 @@ def main():
                     except Exception:
                         pass
             if not acted:
-                print("  换题入口没了")
-                break
+                print("  换题入口没了，重载页面续抽")
+                if not open_claim(page):
+                    print("  重载后也点不到领取，停")
+                    break
+                continue
             page.wait_for_timeout(1900)
             if locked(page):
                 print("  已触发冷却，停止")

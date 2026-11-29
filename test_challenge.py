@@ -24,15 +24,21 @@ sys.path.insert(0, HERE)
 import challenge_solver as C  # noqa: E402
 
 
-def _hourly_locked(body):
-    """只看「整点补给」那一段的提示，别被 daily 的「冷却中」误伤。"""
-    lines = [l.strip() for l in body.split("\n")]
-    for i, ln in enumerate(lines):
-        if ln == "整点补给" or ln.startswith("整点补给"):
-            seg = " ".join(lines[i:i + 8])
-            if "失手" in seg or "没领到" in seg:
-                return True
-    return False
+def _hourly_locked(text):
+    """在「整点补给」到「救济金」之间的片段里找失败提示。
+
+    用 textContent 而不是 inner_text —— 实测 inner_text() 会漏掉
+    「没领到：试炼失手次数过多」这行（它在伪元素/特殊布局里）。
+    """
+    if not text:
+        return False
+    i = text.find("整点补给")
+    if i < 0:
+        return False
+    j = text.find("救济金", i)
+    seg = text[i:j if j > i else i + 400]
+    return ("失手" in seg) or ("没领到" in seg)
+
 
 
 def load_cookies():
@@ -78,7 +84,7 @@ def main():
               % (before.get("bonusBalance"), before.get("hourlyAvailable")))
 
         try:
-            body = page.locator("body").inner_text(timeout=5000)
+            body = page.evaluate("() => document.body.textContent || ''")
         except Exception:
             body = ""
 
@@ -108,6 +114,13 @@ def main():
         page.wait_for_timeout(3200)
         page.screenshot(path=os.path.join(HERE, "after_click.png"))
 
+        # 硬信号：点完没有挑战弹窗 = 服务端拒绝了（失手过多）
+        _st = C.grab(page)
+        if not _st.get("ok"):
+            print("!! 点击后没有挑战弹窗 → 判定为失手过多/锁定，停手")
+            ctx.close()
+            return 3
+
         handled, kind = C.solve_challenge(page, verbose=True)
         print("解题: handled=%s kind=%s" % (handled, kind))
 
@@ -130,7 +143,7 @@ def main():
                 print("  换一题（第 %d 次）…" % (attempt + 1))
                 page.wait_for_timeout(2000)
                 try:
-                    _b = page.locator("body").inner_text(timeout=4000)
+                    _b = page.evaluate("() => document.body.textContent || ''")
                 except Exception:
                     _b = ""
                 if _hourly_locked(_b):

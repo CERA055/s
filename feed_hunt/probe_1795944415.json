@@ -1,0 +1,24 @@
+{
+  "title": "投喂鱼干 · 领整点补给",
+  "canvasSize": [
+    240,
+    140
+  ],
+  "state": [],
+  "globals": [
+    {
+      "key": "location",
+      "data": {
+        "href": "https://casino.soliumbra.com/wallet",
+        "origin": "https://casino.soliumbra.com",
+        "protocol": "https:",
+        "host": "casino.soliumbra.com",
+        "hostname": "casino.soliumbra.com",
+        "port": "",
+        "pathname": "/wallet",
+        "search": "",
+        "hash": ""
+      }
+    }
+  ]
+}
