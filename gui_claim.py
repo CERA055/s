@@ -33,6 +33,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE = os.path.join(HERE, ".browser")
 COOKIE_FILE = os.path.join(HERE, "cookie.txt")
 BASE = "https://casino.soliumbra.com"
+
+def _hourly_locked(body):
+    """只看「整点补给」那一段的提示，不要被 daily 的「冷却中」误伤。"""
+    lines = [l.strip() for l in body.split(chr(10))]
+    for i, ln in enumerate(lines):
+        if ln == "整点补给" or ln.startswith("整点补给"):
+            seg = " ".join(lines[i:i + 8])
+            if "失手" in seg or "没领到" in seg:
+                return True
+    return False
+
 API = BASE + "/api"
 
 # 站点自研「微试炼」的题解器（朱印归正 / 拂尘扫灰 / 摇签寻吉）
@@ -134,7 +145,7 @@ def main():
                 body = page.locator("body").inner_text(timeout=5000)
             except Exception:
                 body = ""
-            hit = [w for w in LOCK_WORDS if w in body]
+            hit = ["locked"] if _hourly_locked(body) else []
             if hit:
                 print("  站点冷却中（%s），本轮不动手" % ",".join(hit))
                 return 0

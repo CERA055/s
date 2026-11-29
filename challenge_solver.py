@@ -16,6 +16,7 @@
 import base64
 import io
 import os
+import re
 import sys
 import time
 
@@ -26,7 +27,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 GRAB_JS = """
 () => {
-  const dlg = document.querySelector('dialog[open]');
+  // 站点的挑战容器是 <div role="dialog">，不是原生 <dialog>。两个都要兜住。
+  const dlg = document.querySelector('dialog[open]') || document.querySelector('[role="dialog"]');
   if (!dlg) return {ok: false};
   const h2 = dlg.querySelector('h2');
   const canvas = dlg.querySelector('canvas');
@@ -192,24 +194,71 @@ def solve_seal(page, verbose=True):
 
 
 def solve_scrub(page, verbose=True):
-    """拂尘扫灰：在画卷上横扫几行，凑够 6 次拂开。"""
+    """拂尘扫灰：先把灰擦散，再点出露出的目标物件。
+
+    实测提示语：「余灰已散，轻点图样」「看准露出的「葫芦」点一下即可
+    （按住拖动可继续擦净余灰）」——所以只擦不点，是不算过的。
+    """
+    try:
+        import relic_vision as RV
+    except ImportError:
+        RV = None
+
     st = grab(page)
     if not st.get("ok") or not st.get("scene"):
         return False
     sc = st["scene"]
+    raw_target = (st.get("chips") or [None])[0]
+    target_name = None
+    if raw_target:
+        _m = re.search(r"【(.+?)】", raw_target)
+        target_name = _m.group(1) if _m else raw_target.strip()
     if verbose:
-        print("    [scrub] 画卷 %.0fx%.0f" % (sc["w"], sc["h"]))
-    rows = (0.25, 0.45, 0.65, 0.85, 0.35, 0.55, 0.75)
+        print("    [scrub] 画卷 %.0fx%.0f  目标=%s" % (sc["w"], sc["h"], target_name))
+
+    # 1) 横扫擦灰（多来几行，确保灰散）
+    rows = (0.20, 0.35, 0.50, 0.65, 0.80, 0.28, 0.42, 0.58, 0.72)
     for ry in rows:
         y = sc["y"] + sc["h"] * ry
-        page.mouse.move(sc["x"] + 12, y)
+        page.mouse.move(sc["x"] + 10, y)
         page.mouse.down()
-        for i in range(1, 16):
-            page.mouse.move(sc["x"] + 12 + (sc["w"] - 24) * i / 15.0, y)
-            page.wait_for_timeout(18)
+        for i in range(1, 17):
+            page.mouse.move(sc["x"] + 10 + (sc["w"] - 20) * i / 16.0, y)
+            page.wait_for_timeout(14)
         page.mouse.up()
-        page.wait_for_timeout(220)
-    page.wait_for_timeout(500)
+        page.wait_for_timeout(140)
+    page.wait_for_timeout(700)
+
+    # 2) 抓擦后的画卷，找目标物件并点击
+    st2 = grab(page)
+    png = png_bytes((st2 or {}).get("sceneSrc"))
+    if not png or RV is None:
+        if verbose:
+            print("    [scrub] 拿不到画卷或没有识别器")
+        return False
+
+    items = RV.analyze_scene(png, verbose=False)
+    if verbose:
+        print("    [scrub] 擦后识别: %s"
+              % ", ".join("%s@(%d,%d)" % (i["name"], i["cx"], i["cy"]) for i in items))
+
+    pick = None
+    if target_name:
+        for it in items:
+            if it["name"] == target_name:
+                pick = it
+                break
+    if pick is None:
+        # 瞎点必然失手，宁可不点交给换题
+        if verbose:
+            print("    [scrub] 目标「%s」未识别，放弃（不点）" % target_name)
+        return False
+
+    page.evaluate(CLICK_JS, {"pts": [[pick["cx"], pick["cy"]]],
+                             "w": RELIC_SCENE_W, "h": RELIC_SCENE_H})
+    if verbose:
+        print("    [scrub] 已点击 %s @ (%d,%d)" % (pick["name"], pick["cx"], pick["cy"]))
+    page.wait_for_timeout(900)
     return True
 
 
@@ -227,7 +276,11 @@ def solve_challenge(page, verbose=True):
     if "拂尘扫灰" in title:
         return solve_scrub(page, verbose), "scrub"
     if "摇签寻吉" in title:
-        return solve_relic(page, verbose), "relic"
+        # 物件分类器还不够稳（葫芦/铜铃、猫爪/铜钱会混），
+        # 主动放弃，让外层换一题去碰朱印归正或拂尘扫灰。
+        if verbose:
+            print("    [relic] 分类不稳，跳过，换一题")
+        return False, "relic_skip"
     return False, "unsupported:" + title
 
 
@@ -299,6 +352,20 @@ def solve_relic(page, verbose=True):
         if not hit:
             if verbose:
                 print("    [relic] 找不到「%s」，放弃" % want)
+            try:
+                import time as _t
+                import json as _j
+                stamp = int(_t.time())
+                with open(os.path.join(HERE, "relic_fail_%d.png" % stamp), "wb") as _f:
+                    _f.write(png)
+                with open(os.path.join(HERE, "relic_fail_%d.json" % stamp), "w",
+                          encoding="utf-8") as _f:
+                    _j.dump({"chips": chips, "items": items}, _f,
+                            ensure_ascii=False, indent=2)
+                if verbose:
+                    print("    [relic] 已存素材 relic_fail_%d.*" % stamp)
+            except Exception:
+                pass
             return False
         used.add(hit[0])
         pts.append([hit[1]["cx"], hit[1]["cy"]])

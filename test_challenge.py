@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-端到端测试：打开账房 -> 检查是否还在冷却 -> 点领取 -> 识别题型 -> 解题 -> 验证结果。
+端到端测试：查冷却 -> 点领取 -> 识别题型 -> 解题 -> 验证净增。
 
-先查冷却，避免在锁定期白白消耗试炼次数。
-
-    python test_challenge.py
+    python test_challenge.py                # 正式测试
+    python test_challenge.py --check-only   # 只查冷却
 """
 
 import os
@@ -17,21 +16,27 @@ except ImportError:
     sys.exit("先装: pip install patchright")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-
-import challenge_solver as C  # noqa: E402
-
 PROFILE = os.path.join(HERE, ".browser")
 COOKIE_FILE = os.path.join(HERE, "cookie.txt")
 BASE = "https://casino.soliumbra.com"
-LOCK_WORDS = ("失手次数", "稍歇", "冷却中", "试炼失手")
+
+sys.path.insert(0, HERE)
+import challenge_solver as C  # noqa: E402
+
+
+def _hourly_locked(body):
+    """只看「整点补给」那一段的提示，别被 daily 的「冷却中」误伤。"""
+    lines = [l.strip() for l in body.split("\n")]
+    for i, ln in enumerate(lines):
+        if ln == "整点补给" or ln.startswith("整点补给"):
+            seg = " ".join(lines[i:i + 8])
+            if "失手" in seg or "没领到" in seg:
+                return True
+    return False
 
 
 def load_cookies():
-    raw = os.environ.get("S_COOKIE", "").strip()
-    if not raw:
-        raw = open(COOKIE_FILE, encoding="utf-8-sig").read().strip()
-    raw = raw.lstrip("\ufeff")
+    raw = open(COOKIE_FILE, encoding="utf-8-sig").read().strip().lstrip("\ufeff")
     if raw.lower().startswith("cookie:"):
         raw = raw[7:]
     out = []
@@ -53,9 +58,12 @@ def wallet(page):
 
 def main():
     check_only = "--check-only" in sys.argv
+
     with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(PROFILE, channel="chrome",
-                                                   headless=False, no_viewport=True)
+        ctx = p.chromium.launch_persistent_context(
+            PROFILE, channel="chrome", headless=False, no_viewport=True,
+            ignore_default_args=["--no-sandbox",
+                                 "--disable-blink-features=AutomationControlled"])
         ctx.add_cookies(load_cookies())
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(BASE + "/wallet", wait_until="domcontentloaded", timeout=60000)
@@ -66,25 +74,24 @@ def main():
         page.wait_for_timeout(1200)
 
         before = wallet(page)
-        print("赠金: %s  hourly 可领: %s" % (before.get("bonusBalance"), before.get("hourlyAvailable")))
-        if not before.get("hourlyAvailable", True):
-            print("hourly 不可领，退出")
-            ctx.close()
-            return 0
+        print("赠金: %s  hourly 可领: %s"
+              % (before.get("bonusBalance"), before.get("hourlyAvailable")))
 
-        # 先看有没有冷却提示
-        body = ""
         try:
             body = page.locator("body").inner_text(timeout=5000)
         except Exception:
-            pass
-        hit = [w for w in LOCK_WORDS if w in body]
-        if hit:
-            print("!! 仍在冷却，提示包含: %s" % hit)
+            body = ""
+
+        if _hourly_locked(body):
+            print("!! 整点补给仍锁定（失手过多）")
             ctx.close()
             return 3
         if check_only:
             print("冷却已解除")
+            ctx.close()
+            return 0
+        if not before.get("hourlyAvailable", True):
+            print("hourly 不可领，退出")
             ctx.close()
             return 0
 
@@ -99,19 +106,41 @@ def main():
         print("点击领取…")
         btn.first.click(timeout=15000)
         page.wait_for_timeout(3200)
+        page.screenshot(path=os.path.join(HERE, "after_click.png"))
 
         handled, kind = C.solve_challenge(page, verbose=True)
-        print("解题结果: handled=%s kind=%s" % (handled, kind))
+        print("解题: handled=%s kind=%s" % (handled, kind))
+
+        # 解不了就换一题，最多换 3 次
+        if not handled:
+            for attempt in range(3):
+                acted = False
+                for sel in ('.st-refresh-btn', 'button:has-text("再来一题")'):
+                    loc = page.locator(sel)
+                    if loc.count():
+                        try:
+                            loc.first.click(timeout=5000)
+                            acted = True
+                            break
+                        except Exception:
+                            pass
+                if not acted:
+                    print("  换题入口没了，放弃")
+                    break
+                print("  换一题（第 %d 次）…" % (attempt + 1))
+                page.wait_for_timeout(2000)
+                handled, kind = C.solve_challenge(page, verbose=True)
+                print("  解题: handled=%s kind=%s" % (handled, kind))
+                if handled:
+                    break
 
         page.wait_for_timeout(1500)
         page.screenshot(path=os.path.join(HERE, "after_solve.png"))
         after = wallet(page)
-        print("赠金: %s -> %s  hourly 可领: %s"
-              % (before.get("bonusBalance"), after.get("bonusBalance"),
-                 after.get("hourlyAvailable")))
         gained = (after.get("bonusBalance") or 0) - (before.get("bonusBalance") or 0)
-        print("净增: %s" % gained)
-
+        print("赠金 %s -> %s  净增 %s  hourly 可领 %s"
+              % (before.get("bonusBalance"), after.get("bonusBalance"),
+                 gained, after.get("hourlyAvailable")))
         ctx.close()
         return 0 if gained > 0 else 2
 
