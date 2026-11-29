@@ -56,6 +56,19 @@ def parse_cooldown(text, label):
     """
     if not text:
         return None
+
+    # 失手后的真实提示（在挑战弹窗内部）：
+    #   试炼失手次数过多，还需歇息 4 分 59 秒。
+    m = re.search(r'还需歇息\s*(\d+)\s*分\s*(\d+)\s*秒', text)
+    if m:
+        return int(m.group(1)) * 60 + int(m.group(2))
+    m = re.search(r'还需歇息\s*(\d+)\s*分', text)
+    if m:
+        return int(m.group(1)) * 60
+    m = re.search(r'还需歇息\s*(\d+)\s*秒', text)
+    if m:
+        return int(m.group(1))
+
     i = text.find(label)
     if i < 0:
         return None
@@ -76,8 +89,17 @@ def parse_cooldown(text, label):
 
 
 def body_text(page):
+    """页面主体 + 挑战弹窗内的文本一起取。
+
+    「试炼失手次数过多，还需歇息 X」这条提示只存在于弹窗里。
+    """
     try:
-        return page.evaluate("() => document.body.textContent || ''")
+        return page.evaluate("""() => {
+          let t = document.body.textContent || '';
+          const d = document.querySelector('dialog[open]') || document.querySelector('[role="dialog"]');
+          if (d) t += ' ' + (d.textContent || '');
+          return t;
+        }""")
     except Exception:
         return ""
 
@@ -149,8 +171,25 @@ def try_claim(page, label, avail_key, wait_sec=45, verbose=True):
             print("  成功！赠金 %s" % cur.get("bonusBalance"))
             return True, None
 
-    cd = parse_cooldown(body_text(page), label)
+    txt = body_text(page)
+    cd = parse_cooldown(txt, label)
+    if cd:
+        m = re.search(r'还需歇息\s*(\d+)\s*分?\s*(\d+)?\s*秒?', txt)
+        print("  站点提示：还需歇息 %s" % (m.group(0) if m else cd))
     print("  %d 秒内未成功（冷却 %s 秒）" % (wait_sec, cd))
+
+    # 弹窗里的「先收起」不点掉会挡住后面的操作
+    for sel in ('button:has-text("先收起")', 'button:has-text("收起")',
+                'button.wallet-dialog-close'):
+        loc = page.locator(sel)
+        if loc.count():
+            try:
+                loc.first.click(timeout=3000)
+                print("  已点「先收起」关闭弹窗")
+                page.wait_for_timeout(600)
+                break
+            except Exception:
+                pass
     return False, cd
 
 
