@@ -143,6 +143,15 @@ def solve_seal(page, verbose=True):
         if verbose:
             print("    [seal] 30%% 处偏差 %d°" % d30)
 
+        # 健壮性：确认拖动真的改变了滑块值，否则后面扫 20 个点全是白费
+        chk = grab(page)
+        if chk.get("now") == st.get("now") or chk.get("now") is None:
+            if verbose:
+                print("    [seal] 拖动没生效（aria-valuenow 未变 %s -> %s），放弃"
+                      % (st.get("now"), chk.get("now")))
+            page.mouse.up()
+            return False
+
         forward = abs(d30) < abs(d0) or (180 - d30) < (180 - d0)
         if verbose:
             print("    [seal] 方向: %s" % ("向右变正" if forward else "向右变歪"))
