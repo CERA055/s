@@ -33,6 +33,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE = os.path.join(HERE, ".browser")
 COOKIE_FILE = os.path.join(HERE, "cookie.txt")
 BASE = "https://casino.soliumbra.com"
+API = BASE + "/api"
+
+LABELS = {"daily": "每日签到", "hourly": "整点补给",
+          "relief": "救济金", "copper": "游乐铜板"}
 
 def _hourly_locked(text):
     """在「整点补给」到「救济金」之间的片段里找失败提示。
