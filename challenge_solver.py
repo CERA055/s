@@ -62,19 +62,28 @@ def png_bytes(data_url):
 
 import cv2 as _cv2
 
-TEMPLATE_PATH = os.path.join(HERE, "seal_upright_template.png")
+TEMPLATE_PATH = os.path.join(HERE, "seal_tmpl_real.png")
 _TEMPLATE_MASK = None
 
 
-def _red_mask_img(im):
-    """取最大红色连通块（猫头本体），排除棕色外圈与背景。"""
-    a = np.array(im.convert("RGB")).astype(int)
-    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
-    m = ((r > 110) & (r - g > 80) & (r - b > 80) & (b < 100)).astype(np.uint8)
-    n, lab, stats, _ = _cv2.connectedComponentsWithStats(m, 8)
-    if n > 1:
-        i = 1 + int(np.argmax(stats[1:, _cv2.CC_STAT_AREA]))
-        m = (lab == i).astype(np.uint8)
+def _shape_mask(im):
+    """把图像压成"纯形状"二值掩码，与配色无关。
+
+    - 灰度 + Otsu：自动分前景/背景
+    - 圆形裁切：只保留中间 44% 半径内，丢掉外圈装饰
+    - 双极性自适应：配色每局会翻转，取面积较小的那块当主体
+    """
+    a = np.array(im.convert("L"))
+    _, bw = _cv2.threshold(a, 0, 255, _cv2.THRESH_BINARY + _cv2.THRESH_OTSU)
+    h, w = bw.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    cy, cx = h / 2.0, w / 2.0
+    r = min(h, w) * 0.44
+    inside = ((yy - cy) ** 2 + (xx - cx) ** 2) <= r * r
+    bw = np.where(inside, bw, 255).astype(np.uint8)
+    m = (bw > 127).astype(np.uint8)
+    if m.sum() > m.size * 0.5:
+        m = 1 - m
     return m
 
 
@@ -83,39 +92,41 @@ def _load_template():
     if _TEMPLATE_MASK is None:
         if not os.path.exists(TEMPLATE_PATH):
             return None
-        _TEMPLATE_MASK = _red_mask_img(Image.open(TEMPLATE_PATH).convert("RGB"))
+        _TEMPLATE_MASK = _shape_mask(Image.open(TEMPLATE_PATH).convert("RGB"))
     return _TEMPLATE_MASK
 
 
-def symmetry_deviation(img_bytes, step=2):
+def symmetry_deviation(img_bytes, step=3):
     """返回 (需要顺时针旋转的角度, 1-IoU)。
 
-    名称沿用旧的调用方，但实现已换成模板匹配 —— 与正立模板 IoU 最高者即答案。
+    名字沿用旧调用方，实现是形状模板匹配：IoU 最高者即答案。
     """
     tmpl = _load_template()
     if tmpl is None:
         return None
     try:
         im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+        if im.size != (128, 128):
+            im = im.resize((128, 128), Image.LANCZOS)
     except Exception:
         return None
 
     best = (1e9, 0)
     for deg in range(0, 360, step):
-        rot = _red_mask_img(im.rotate(-deg, resample=Image.BICUBIC,
-                                     fillcolor=(240, 235, 220)))
+        rot = _shape_mask(im.rotate(-deg, resample=Image.BICUBIC,
+                                     fillcolor=(245, 240, 225)))
         inter = int((rot & tmpl).sum())
         union = int((rot | tmpl).sum())
         iou = (inter / union) if union else 0.0
-        score = 1.0 - iou
-        if score < best[0]:
-            best = (score, deg)
-    # 在最优附近细化 1°
-    lo = max(0, best[1] - step)
+        if 1.0 - iou < best[0]:
+            best = (1.0 - iou, deg)
+
+    # 最优附近 1° 细化
+    lo = best[1] - step
     for deg in range(lo, lo + 2 * step + 1):
         d = deg % 360
-        rot = _red_mask_img(im.rotate(-d, resample=Image.BICUBIC,
-                                     fillcolor=(240, 235, 220)))
+        rot = _shape_mask(im.rotate(-d, resample=Image.BICUBIC,
+                                     fillcolor=(245, 240, 225)))
         inter = int((rot & tmpl).sum())
         union = int((rot | tmpl).sum())
         iou = (inter / union) if union else 0.0
@@ -139,6 +150,19 @@ def solve_seal(page, verbose=True):
     png = png_bytes(st["canvas"])
     if not png:
         return False
+
+    # 顺手存一份原始 canvas，用来验证模板能不能跨局通用
+    try:
+        sd = os.path.join(HERE, "seal_samples")
+        os.makedirs(sd, exist_ok=True)
+        fn = os.path.join(sd, "canvas_%d.png" % int(time.time() * 1000))
+        with open(fn, "wb") as _f:
+            _f.write(png)
+        if verbose:
+            print("    [seal] 已存原始画布 %s" % os.path.basename(fn))
+    except Exception:
+        pass
+
     base = symmetry_deviation(png)
     if not base:
         if verbose:
