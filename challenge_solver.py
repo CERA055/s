@@ -42,6 +42,8 @@ GRAB_JS = """
     slider: box(slider),
     thumb: box(thumb),
     scene: box(scene),
+    chips: [...dlg.querySelectorAll('.st-target-chip b')].map(b => b.innerText.trim()),
+    sceneSrc: (() => { const i = dlg.querySelector('.st-scene-box img'); return i ? i.getAttribute('src') : null; })(),
     now: slider ? slider.getAttribute('aria-valuenow') : null,
     timer: (() => { const t = dlg.querySelector('.st-timer'); return t ? t.innerText : null; })(),
     hint: (() => { const p = dlg.querySelector('.st-hint'); return p ? p.innerText : null; })(),
@@ -215,8 +217,87 @@ def solve_challenge(page, verbose=True):
         return solve_seal(page, verbose), "seal"
     if "拂尘扫灰" in title:
         return solve_scrub(page, verbose), "scrub"
+    if "摇签寻吉" in title:
+        return solve_relic(page, verbose), "relic"
     return False, "unsupported:" + title
 
 
 if __name__ == "__main__":
     print("这是库，不是脚本。用 test_challenge.py 调用。")
+
+RELIC_SCENE_W, RELIC_SCENE_H = 280, 168
+
+CLICK_JS = """
+(args) => {
+  const img = document.querySelector('.st-scene-box img');
+  if (!img) return false;
+  const r = img.getBoundingClientRect();
+  const toPage = (rx, ry) => ({
+    x: r.left + rx * r.width / args.w,
+    y: r.top + ry * r.height / args.h
+  });
+  for (const [rx, ry] of args.pts) {
+    const p = toPage(rx, ry);
+    for (const t of ['pointerdown', 'pointerup', 'click']) {
+      const ev = (t === 'click')
+        ? new MouseEvent('click', {clientX: p.x, clientY: p.y, bubbles: true, cancelable: true, view: window})
+        : new PointerEvent(t, {clientX: p.x, clientY: p.y, bubbles: true, cancelable: true, isPrimary: true, pointerId: 1});
+      img.dispatchEvent(ev);
+    }
+  }
+  return true;
+}
+"""
+
+
+def solve_relic(page, verbose=True):
+    """摇签寻吉：识别画卷物件 -> 按 chips 顺序一次连点。"""
+    try:
+        import relic_vision as RV
+    except ImportError:
+        if verbose:
+            print("    [relic] 缺 relic_vision")
+        return False
+
+    st = grab(page)
+    if not st.get("ok") or not st.get("sceneSrc"):
+        if verbose:
+            print("    [relic] 没有画卷")
+        return False
+
+    chips = st.get("chips") or []
+    if verbose:
+        print("    [relic] 目标顺序: %s" % " -> ".join(chips))
+
+    png = png_bytes(st["sceneSrc"])
+    if not png:
+        return False
+    items = RV.analyze_scene(png, verbose=False)
+    if verbose:
+        print("    [relic] 识别到: %s"
+              % ", ".join("%s@(%d,%d)" % (i["name"] or "?", i["cx"], i["cy"]) for i in items))
+
+    pts = []
+    used = set()
+    for want in chips:
+        hit = None
+        for idx, it in enumerate(items):
+            if idx in used:
+                continue
+            if it["name"] == want:
+                hit = (idx, it)
+                break
+        if not hit:
+            if verbose:
+                print("    [relic] 找不到「%s」，放弃" % want)
+            return False
+        used.add(hit[0])
+        pts.append([hit[1]["cx"], hit[1]["cy"]])
+
+    if len(pts) != len(chips):
+        return False
+    if verbose:
+        print("    [relic] 依次点击: %s" % pts)
+    page.evaluate(CLICK_JS, {"pts": pts, "w": RELIC_SCENE_W, "h": RELIC_SCENE_H})
+    page.wait_for_timeout(900)
+    return True
