@@ -196,6 +196,13 @@ def main():
                             break
                         print("  换一题（第 %d 次）…" % (attempt + 1))
                         page.wait_for_timeout(2000)
+                        try:
+                            _b = page.locator("body").inner_text(timeout=4000)
+                        except Exception:
+                            _b = ""
+                        if _hourly_locked(_b):
+                            print("  换题已触发冷却，停止")
+                            break
                         handled, kind = CS.solve_challenge(page, verbose=True)
                         if handled:
                             break
