@@ -161,7 +161,7 @@ def main():
                 print("  ★★★ 抽到投喂鱼干！已存 feed_hunt/feed_%d.*" % stamp, flush=True)
                 try:
                     import challenge_solver as CS
-                    _r = CS.solve_feed(page, verbose=True)
+                    _r = CS.solve_with_reroll(page, verbose=True)
                     ok, kind = (_r if isinstance(_r, tuple) else (_r, "feed"))
                     print("  [feed] 解题结果: %s %s" % (ok, kind), flush=True)
                     page.wait_for_timeout(1500)
@@ -213,7 +213,7 @@ def main():
                         print("  ★★★ 投喂鱼干（换题后）已存 feed_%d.*" % stamp, flush=True)
                         try:
                             import challenge_solver as CS2
-                            _r2 = CS2.solve_feed(page, verbose=True)
+                            _r2 = CS2.solve_with_reroll(page, verbose=True)
                             print("  [feed] 解题结果: %s" % (_r2,), flush=True)
                             page.wait_for_timeout(1500)
                             page.screenshot(path=os.path.join(OUT, "feed_after_%d.png" % stamp))

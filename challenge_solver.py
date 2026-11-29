@@ -61,35 +61,36 @@ def png_bytes(data_url):
 
 
 def symmetry_deviation(img_bytes):
-    """
-    返回"当前图案相对最对称姿态的顺时针偏差（度）"。
-    做法：把红色掩码按不同角度旋转，找左右镜像差异最小的角度。
+    """返回 (最正立的角度, 对称差异)。
+
+    纯对称性有 180° 周期：转过 180° 后镜像差异同样小，但图案是倒的。
+    所以先用对称性筛出候选，再用「上部比下部宽」挑出真正正立的那个。
     """
     im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     arr = np.array(im)
     r, g, b = arr[:, :, 0].astype(int), arr[:, :, 1].astype(int), arr[:, :, 2].astype(int)
-    # 只取深红（猫脸），排除棕色外框
     mask = ((r > 120) & (r - g > 90) & (r - b > 90) & (b < 95))
     if mask.sum() < 150:
-        # 退而求其次
         mask = ((r > 100) & (r - g > 45) & (r - b > 45))
     if mask.sum() < 150:
         return None
     m8 = Image.fromarray((mask.astype(np.uint8)) * 255)
 
-    best_d, best_deg = 1e9, 0
-    for deg in range(0, 180, 3):          # 0~180 足够，对称性有 180° 周期
-        a = np.array(m8.rotate(-deg, resample=Image.BILINEAR, fillcolor=0))
-        d = np.abs(a.astype(int) - np.fliplr(a).astype(int)).mean()
-        if d < best_d:
-            best_d, best_deg = d, deg
-    # 在最优附近细化
-    for deg in range(max(0, best_deg - 2), min(180, best_deg + 3)):
-        a = np.array(m8.rotate(-deg, resample=Image.BILINEAR, fillcolor=0))
-        d = np.abs(a.astype(int) - np.fliplr(a).astype(int)).mean()
-        if d < best_d:
-            best_d, best_deg = d, deg
-    return float(best_deg), float(best_d)
+    cands = []
+    for deg in range(0, 180, 2):
+        rot = np.array(m8.rotate(-deg, resample=Image.BILINEAR, fillcolor=0))
+        sym = float(np.abs(rot.astype(int) - np.fliplr(rot).astype(int)).mean())
+        h = rot.shape[0] // 2
+        top = float(rot[:h].sum())
+        bot = float(rot[h:].sum())
+        up = 1 if top > bot else 0
+        cands.append((sym, deg, up, top, bot))
+
+    cands.sort(key=lambda x: x[0])
+    pool = cands[:max(3, len(cands) // 6)]        # 对称性最好的那一小撮
+    upright = [c for c in pool if c[2] == 1]
+    best = upright[0] if upright else pool[0]
+    return float(best[1]), float(best[0])
 
 
 def grab(page):
@@ -147,10 +148,12 @@ def solve_seal(page, verbose=True):
 
         # 健壮性：确认拖动真的改变了滑块值，否则后面扫 20 个点全是白费
         chk = grab(page)
-        if chk.get("now") == st.get("now") or chk.get("now") is None:
+        now_after, now_before = chk.get("now"), st.get("now")
+        # 只有"明确读到了值且和原来一样"才算拖动无效。
+        # 读到 None 往往只是滑块被 React 重建的瞬间，不能据此放弃。
+        if now_after is not None and now_after == now_before:
             if verbose:
-                print("    [seal] 拖动没生效（aria-valuenow 未变 %s -> %s），放弃"
-                      % (st.get("now"), chk.get("now")))
+                print("    [seal] 拖动确实没生效（aria-valuenow 仍是 %s），放弃" % now_after)
             page.mouse.up()
             return False
 
@@ -165,11 +168,11 @@ def solve_seal(page, verbose=True):
             d = probe(f)
             if d is None:
                 continue
-            # 以"离 0 或 180 更近"为优（对称性有 180° 周期）
-            eff = min(abs(d), abs(180 - d))
+            # symmetry_deviation 现在已消除 180° 歧义，d 就是"还需转多少度"
+            eff = abs(d)
             if eff < best[0]:
                 best = (eff, f, d)
-            if eff <= 4:
+            if eff <= 5:
                 break
 
         eff, f_best, d_best = best
@@ -181,7 +184,27 @@ def solve_seal(page, verbose=True):
         page.mouse.move(tx, y, steps=10)
         page.wait_for_timeout(250)
         page.mouse.up()
-        page.wait_for_timeout(600)
+        page.wait_for_timeout(1400)
+
+        # 松手后必须验证真的过关，否则算失败（之前会假成功，导致上层不换题）
+        chk = page.evaluate('''() => {
+          const d = document.querySelector('dialog[open]') || document.querySelector('[role=dialog]');
+          if (!d) return {gone: true};
+          const h2 = d.querySelector('h2');
+          const eb = d.querySelector('.eyebrow');
+          const cv = d.querySelector('.st-seal-canvas');
+          return {gone: false,
+                  title: h2 ? h2.innerText.trim() : '',
+                  stage: eb ? eb.innerText.trim() : '',
+                  stillSeal: !!cv};
+        }''')
+        if verbose:
+            print('    [seal] 松手后: %s' % (chk,))
+        if chk.get('gone'):
+            return True
+        # 还停在同一种 seal 题上 = 没解开
+        if chk.get('stillSeal'):
+            return False
         return True
     except Exception as e:
         try:
@@ -474,6 +497,69 @@ def solve_scrub(page, verbose=True):
         print("    [scrub] 已点击 %s @ (%d,%d)" % (pick["name"], pick["cx"], pick["cy"]))
     page.wait_for_timeout(900)
     return True
+
+
+def _eyebrow(page):
+    """读弹窗左上角那行「小猫神突击查岗 · 第 X / 2 关」。"""
+    try:
+        return page.evaluate("""() => {
+          const d = document.querySelector('dialog[open]') || document.querySelector('[role="dialog"]');
+          if (!d) return '';
+          const eb = d.querySelector('.eyebrow');
+          return eb ? eb.innerText.trim() : '';
+        }""") or ""
+    except Exception:
+        return ""
+
+
+def solve_with_reroll(page, verbose=True, max_reroll=8):
+    """能解就解；解不了就在弹窗内换题重抽，直到刷出可解题型。
+
+    返回 (ok, kind)。kind 里带上最后一次的关数，便于观察换题行为。
+    """
+    SOLVABLE = ("朱印归正", "拂尘扫灰", "投喂鱼干", "喂投鱼干")
+
+    for attempt in range(max_reroll):
+        st = grab(page)
+        if not st.get("ok"):
+            return False, "no_dialog"
+        title = st.get("title") or ""
+        stage = _eyebrow(page)
+        if verbose:
+            print("    [reroll %d] %s | %s" % (attempt, title.split("·")[0].strip(), stage))
+
+        if any(k in title for k in SOLVABLE):
+            ok, kind = solve_challenge(page, verbose)
+            if verbose:
+                print("    [reroll %d] 解题 -> %s %s" % (attempt, ok, kind))
+            if ok:
+                return True, kind
+            # 解失败（比如时机没打准），落到下面继续换题
+
+        # 换题
+        acted = False
+        for sel in ('.st-refresh-btn',
+                    'button:has-text("换一题")',
+                    'button:has-text("再来一题")'):
+            loc = page.locator(sel)
+            if loc.count():
+                try:
+                    loc.first.click(timeout=5000)
+                    acted = True
+                    break
+                except Exception:
+                    pass
+        if not acted:
+            if verbose:
+                print("    [reroll] 没有换题入口，放弃")
+            return False, "no_refresh"
+
+        page.wait_for_timeout(1900)
+        after = _eyebrow(page)
+        if verbose:
+            print("    [reroll] 换题后关数: %s" % (after or "(弹窗已关)"))
+
+    return False, "max_reroll"
 
 
 def solve_challenge(page, verbose=True):
