@@ -646,8 +646,19 @@ def solve_with_reroll(page, verbose=True, max_reroll=8):
 
         page.wait_for_timeout(1900)
         after = _eyebrow(page)
+        st_after = grab(page)
         if verbose:
-            print("    [reroll] 换题后关数: %s" % (after or "(弹窗已关)"))
+            print("    [reroll] 换题后: %s | %s"
+                  % (after or "(弹窗已关)", (st_after.get("title") or "")[:20]))
+
+        # 换题是否真的生效：标题和画卷都没变 = 没换成功，再点也没用
+        if st_after.get("ok"):
+            same_title = (st_after.get("title") or "") == title
+            same_scene = (st_after.get("sceneSrc") or "") == (st.get("sceneSrc") or "")
+            if same_title and same_scene:
+                if verbose:
+                    print("    [reroll] 换题未生效（题目和画卷都没变），停止重试")
+                return False, "reroll_noeffect"
 
     return False, "max_reroll"
 
@@ -665,8 +676,12 @@ def solve_challenge(page, verbose=True):
         return solve_seal(page, verbose), "seal"
     if "投喂鱼干" in title or "喂投鱼干" in title:
         return solve_feed(page, verbose), "feed"
+    # 拂尘扫灰/摇签寻吉暂不尝试：物件分类器不稳，点错照样失手还浪费时间。
+    # 直接交给上层换题，把 45 秒预算留给可靠的两种。
     if "拂尘扫灰" in title:
-        return solve_scrub(page, verbose), "scrub"
+        if verbose:
+            print("    [scrub] 暂不尝试（分类器不稳），直接换题")
+        return False, "skip_scrub"
     if "摇签寻吉" in title:
         # 物件分类器还不够稳（葫芦/铜铃、猫爪/铜钱会混），
         # 主动放弃，让外层换一题去碰朱印归正或拂尘扫灰。

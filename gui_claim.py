@@ -38,6 +38,13 @@ API = BASE + "/api"
 LABELS = {"daily": "每日签到", "hourly": "整点补给",
           "relief": "救济金", "copper": "游乐铜板"}
 
+sys.path.insert(0, HERE)
+try:
+    import challenge_solver as CS   # 站点自研微试炼题解器
+except Exception as _e:
+    print("  [warn] challenge_solver 不可用: %s" % _e)
+    CS = None
+
 def _hourly_locked(text):
     """在「整点补给」到「救济金」之间的片段里找失败提示。
 
