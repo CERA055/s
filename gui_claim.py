@@ -114,6 +114,18 @@ def main():
                 page.wait_for_timeout(8000)
             page.wait_for_timeout(1200)
 
+            # 站点有「试炼失手次数过多」的冷却。冷却期内的任何领取点击都会
+            # 继续计入失手，所以先读页面提示，命中就直接收手，绝不点。
+            LOCK_WORDS = ("失手次数", "稍歇", "冷却中", "试炼失手")
+            try:
+                body = page.locator("body").inner_text(timeout=5000)
+            except Exception:
+                body = ""
+            hit = [w for w in LOCK_WORDS if w in body]
+            if hit:
+                print("  站点冷却中（%s），本轮不动手" % ",".join(hit))
+                return 0
+
             btn = page.locator('button[aria-label*="%s"]' % label).filter(
                 has_text=re.compile("领取"))
             n = btn.count()

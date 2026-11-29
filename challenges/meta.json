@@ -1,0 +1,64 @@
+[
+  {
+    "round": 0,
+    "title": "朱印归正 · 领整点补给",
+    "chips": [],
+    "img": null
+  },
+  {
+    "round": 1,
+    "title": "投喂鱼干 · 领整点补给",
+    "chips": [],
+    "img": null
+  },
+  {
+    "round": 2,
+    "title": "朱印归正 · 领整点补给",
+    "chips": [],
+    "img": null
+  },
+  {
+    "round": 3,
+    "title": "摇签寻吉 · 领整点补给",
+    "chips": [
+      {
+        "mark": "壹",
+        "name": "鱼干",
+        "current": true
+      },
+      {
+        "mark": "贰",
+        "name": "铜铃",
+        "current": false
+      },
+      {
+        "mark": "叁",
+        "name": "骰子",
+        "current": false
+      }
+    ],
+    "img": "challenge_03.png"
+  },
+  {
+    "round": 4,
+    "title": "摇签寻吉 · 领整点补给",
+    "chips": [
+      {
+        "mark": "壹",
+        "name": "鱼干",
+        "current": true
+      },
+      {
+        "mark": "贰",
+        "name": "铜铃",
+        "current": false
+      },
+      {
+        "mark": "叁",
+        "name": "骰子",
+        "current": false
+      }
+    ],
+    "img": "challenge_04.png"
+  }
+]
