@@ -200,12 +200,8 @@ def solve_seal(page, verbose=True):
         }''')
         if verbose:
             print('    [seal] 松手后: %s' % (chk,))
-        if chk.get('gone'):
-            return True
-        # 还停在同一种 seal 题上 = 没解开
-        if chk.get('stillSeal'):
-            return False
-        return True
+        # 只有弹窗真的关掉才算这题过了；弹窗还在 = 没解开
+        return bool(chk.get('gone'))
     except Exception as e:
         try:
             page.mouse.up()
@@ -396,6 +392,7 @@ def solve_feed(page, verbose=True):
         if not res or not res.get("ok"):
             return False
         # 页面内只负责报警，真正的点击在这里用真实鼠标做
+        _before_stage = _stage(page)
         bp = res.get("btn")
         if bp:
             try:
@@ -421,11 +418,22 @@ def solve_feed(page, verbose=True):
         if verbose:
             print("    [feed] 状态: %s" % (nxt,))
         if not nxt or not nxt.get("hasCanvas"):
-            # 本关过了；题目可能还有下一关（不同题型），交回分发器继续
+            # 先确认这一关真的推进了
+            if not nxt:
+                return True                      # 弹窗都关了，整题完成
+            if _stage(page)[0] <= _before_stage[0]:
+                if verbose:
+                    print("    [feed] 关数没变，判定失败")
+                return False
+            # 题目还有下一关（不同题型），交回分发器继续
             if nxt and nxt.get("title"):
                 if verbose:
                     print("    [feed] 进入下一关: %s" % nxt.get("title"))
-                return solve_challenge(page, verbose)
+                # 注意：solve_challenge 返回 (ok, kind) 元组，
+                # 而 solve_feed 的契约是 bool。这里必须只取 bool，
+                # 否则上层 ok,kind=... 解包后 ok 会变成元组、恒为真。
+                _r = solve_challenge(page, verbose)
+                return _r[0] if isinstance(_r, tuple) else bool(_r)
             return True
     return True
 
@@ -491,12 +499,39 @@ def solve_scrub(page, verbose=True):
             print("    [scrub] 目标「%s」未识别，放弃（不点）" % target_name)
         return False
 
+    before = _stage(page)
     page.evaluate(CLICK_JS, {"pts": [[pick["cx"], pick["cy"]]],
                              "w": RELIC_SCENE_W, "h": RELIC_SCENE_H})
     if verbose:
         print("    [scrub] 已点击 %s @ (%d,%d)" % (pick["name"], pick["cx"], pick["cy"]))
-    page.wait_for_timeout(900)
-    return True
+    ok = _progressed(page, before)
+    if verbose:
+        print("    [scrub] 是否过关: %s" % ok)
+    return ok
+
+
+def _stage(page):
+    """返回 (当前关, 总关数)，读不到就当 (0, 0)。"""
+    eb = _eyebrow(page)
+    m = re.search(r"第\s*(\d+)\s*/\s*(\d+)", eb)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+def _dialog_open(page):
+    try:
+        return bool(page.evaluate(
+            "() => !!(document.querySelector('dialog[open]') || document.querySelector('[role=\"dialog\"]'))"))
+    except Exception:
+        return False
+
+
+def _progressed(page, before_stage, wait_ms=1200):
+    """弹窗关掉，或者关号比之前大，才算这一关过了。"""
+    page.wait_for_timeout(wait_ms)
+    if not _dialog_open(page):
+        return True
+    now = _stage(page)
+    return now[0] > before_stage[0]
 
 
 def _eyebrow(page):
