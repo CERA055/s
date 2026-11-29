@@ -30,6 +30,7 @@ PROFILE = os.path.join(HERE, ".browser")
 COOKIE_FILE = os.path.join(HERE, "cookie.txt")
 OUT = os.path.join(HERE, "feed_hunt")
 BASE = "https://casino.soliumbra.com"
+SOLVABLE = ("投喂鱼干", "喂投鱼干", "朱印归正", "拂尘扫灰")
 
 DUMP_JS = """
 () => {
@@ -155,7 +156,7 @@ def main():
             seen[key] = seen.get(key, 0) + 1
             print("  题型: %s" % key, flush=True)
 
-            if "投喂鱼干" in title:
+            if any(k in title for k in SOLVABLE):
                 stamp = int(time.time())
                 with open(os.path.join(OUT, "feed_%d.html" % stamp), "w", encoding="utf-8") as f:
                     f.write(st.get("html") or "")
@@ -207,7 +208,7 @@ def main():
                     if t2:
                         seen[t2] = seen.get(t2, 0) + 1
                         print("  换成: %s" % t2, flush=True)
-                    if "投喂鱼干" in (st2.get("title") or ""):
+                    if any(k in (st2.get("title") or "") for k in SOLVABLE):
                         stamp = int(time.time())
                         with open(os.path.join(OUT, "feed_%d.html" % stamp), "w", encoding="utf-8") as f:
                             f.write(st2.get("html") or "")
