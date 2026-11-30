@@ -63,6 +63,7 @@ jobs:
           name: claim-log
           path: |
             attempts.json
+            seal_samples/*.png
             gui_*.png
             gui.log
           if-no-files-found: ignore
