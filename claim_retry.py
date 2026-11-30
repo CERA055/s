@@ -13,6 +13,8 @@
 GitHub Actions 单个 job 上限 6 小时，所以总预算设 330 分钟留出余量。
 """
 
+import contextlib
+import io
 import os
 import re
 import sys
@@ -31,6 +33,82 @@ COOKIE_FILE = os.path.join(HERE, "cookie.txt")
 BASE = "https://casino.soliumbra.com"
 
 sys.path.insert(0, HERE)
+
+from attempt_log import Recorder, explain  # noqa: E402
+
+# 从 solver 的 verbose 输出里挑出能说明"做了什么 + 为什么失败"的行
+_TRACE_PATTERNS = (
+    r"\[challenge\] 题型",
+    r"\[reroll",
+    r"\[seal\]",
+    r"\[feed\]",
+    r"\[scrub\]",
+    r"\[relic\]",
+    r"解题 ->",
+    r"换题后",
+)
+
+
+def run_solver(rec, fn, *args, **kwargs):
+    """跑解题器，同时把它的动作序列喂给 rec.trace。
+
+    用 tee 方式：既不打断原有 stdout（GitHub 日志照常可读），
+    又把关键行提取成结构化轨迹，避免侵入 challenge_solver 内部。
+    """
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            result = fn(*args, **kwargs)
+    except Exception as e:
+        out = buf.getvalue()
+        for line in out.splitlines():
+            s = line.strip()
+            if s:
+                rec.step(s)
+        rec.step("解题器抛异常: %s: %s" % (type(e).__name__, e))
+        raise
+    out = buf.getvalue()
+    print(out, end="")                       # 原样回放到日志
+    for line in out.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if any(re.search(p, s) for p in _TRACE_PATTERNS):
+            rec.step(s)
+    return result
+
+
+def classify_failure(trace, kind_hint=""):
+    """根据解题器轨迹推断失败原因（返回 attempt_log.REASONS 的 key）。"""
+    joined = " | ".join(trace)
+    # 换题相关优先判断：它们解释了"为什么最终没解成"
+    if "换题未生效" in joined:
+        return "reroll_noeffect"
+    if "没有换题入口" in joined:
+        return "reroll_exhausted"
+    if "拖动没生效" in joined or "aria-valuenow 未变" in joined:
+        return "seal_drag_dead"
+    if "测不出角度" in joined:
+        return "seal_no_angle"
+    if "松手后" in joined and "gone': False" in joined:
+        return "seal_failed"
+    if "no canvas" in joined or "没有画卷" in joined or "拿不到画卷" in joined:
+        return "feed_no_canvas"
+    if "[feed]" in joined and "timeout" in joined:
+        return "feed_failed"
+    if "暂不尝试" in joined or "skip_scrub" in joined:
+        return "scrub_skipped"
+    if "分类不稳" in joined or "relic_skip" in joined:
+        return "relic_skipped"
+    if "max_reroll" in joined:
+        return "reroll_exhausted"
+    if "[seal]" in joined:
+        return "seal_failed"
+    if "[feed]" in joined:
+        return "feed_failed"
+    if kind_hint:
+        return "unsupported_type"
+    return "timeout"
 
 
 def load_cookies():
@@ -121,62 +199,85 @@ def open_wallet(page):
     page.wait_for_timeout(1200)
 
 
-def try_claim(page, label, avail_key, wait_sec=45, verbose=True):
+def try_claim(page, label, avail_key, wait_sec=45, verbose=True, rec=None):
     """尝试领一次。返回 (是否成功, 冷却秒数或 None)。"""
     import challenge_solver as CS
 
+    def step(msg):
+        if rec is not None:
+            rec.step(msg)
+        if verbose:
+            print("  " + msg)
+
+    def done(ok, reason, cooldown=None, cur=None):
+        if rec is not None:
+            rec.end("success" if ok else "fail", reason, cooldown,
+                    (cur or {}).get("bonusBalance"))
+        return ok, cooldown
+
     before = wallet(page)
     if not before.get(avail_key, True):
-        if verbose:
-            print("  %s 已领或不可领，跳过" % label)
-        return True, None
+        step("%s 已领或不可领，跳过" % label)
+        return done(True, "already", cur=before)
 
     btn = page.locator('button[aria-label*="%s"]' % label).filter(has_text="领取")
     if btn.count() == 0:
         btn = page.locator('button:has-text("领取")')
     if btn.count() == 0:
-        if verbose:
-            print("  %s 找不到领取按钮" % label)
-        return False, parse_cooldown(body_text(page), label)
+        step("%s 找不到领取按钮" % label)
+        cd = parse_cooldown(body_text(page), label)
+        return done(False, "no_button", cd, before)
 
-    if verbose:
-        print("  点击 %s 领取…" % label)
+    step("点击 %s 领取" % label)
     try:
         btn.first.click(timeout=15000)
     except Exception as e:
-        print("  点击失败:", e)
-        return False, None
+        step("点击抛异常: %s" % e)
+        return done(False, "click_error", None, before)
     page.wait_for_timeout(3000)
 
     st = CS.grab(page)
     if not st.get("ok"):
         # 没弹窗：可能是冷却刚解除直接发放，也可能真的失败
+        step("点击后无挑战弹窗，复查余额")
         page.wait_for_timeout(1500)
         cur = wallet(page)
         if cur and not cur.get(avail_key, True):
-            print("  没弹窗但已到账！赠金 %s" % cur.get("bonusBalance"))
-            return True, None
+            step("无弹窗但已到账，赠金 %s" % cur.get("bonusBalance"))
+            return done(True, "success", None, cur)
         cd = parse_cooldown(body_text(page), label)
-        print("  没弹窗且余额未变（冷却 %s 秒）" % cd)
-        return False, cd
+        step("余额未变（冷却 %s 秒），判定失败" % cd)
+        return done(False, "no_dialog", cd, cur or before)
 
-    handled, kind = CS.solve_challenge(page, verbose=True)
-    print("  解题: %s %s" % (handled, kind))
+    step("弹窗出现: %s" % (st.get("title") or "")[:24])
+    try:
+        handled, kind = run_solver(rec, CS.solve_with_reroll, page,
+                                   verbose=True, max_reroll=12)
+    except Exception as e:
+        step("解题器异常: %s" % e)
+        txt = body_text(page)
+        cd = parse_cooldown(txt, label)
+        return done(False, "solver_exception", cd, before)
+    step("解题返回: handled=%s kind=%s" % (handled, kind))
 
-    deadline = time.time() + wait_sec
+    # 解题器自己都说没解成，就没必要再干等满 45 秒——
+    # 只需几秒确认它不是"无弹窗直接到账"那种情况。
+    # 这一步以前照等 45 秒，是一轮 run 拖到 2.5 小时的主因。
+    effective_wait = wait_sec if handled else min(6, wait_sec)
+
+    deadline = time.time() + effective_wait
     while time.time() < deadline:
         page.wait_for_timeout(1000)
         cur = wallet(page)
         if cur and not cur.get(avail_key, True):
-            print("  成功！赠金 %s" % cur.get("bonusBalance"))
-            return True, None
+            step("确认到账！赠金 %s" % cur.get("bonusBalance"))
+            return done(True, "success", None, cur)
 
     txt = body_text(page)
     cd = parse_cooldown(txt, label)
     if cd:
         m = re.search(r'还需歇息\s*(\d+)\s*分?\s*(\d+)?\s*秒?', txt)
-        print("  站点提示：还需歇息 %s" % (m.group(0) if m else cd))
-    print("  %d 秒内未成功（冷却 %s 秒）" % (wait_sec, cd))
+        step("站点提示：%s" % (m.group(0) if m else ("冷却 %d 秒" % cd)))
 
     # 弹窗里的「先收起」不点掉会挡住后面的操作
     for sel in ('button:has-text("先收起")', 'button:has-text("收起")',
@@ -185,18 +286,24 @@ def try_claim(page, label, avail_key, wait_sec=45, verbose=True):
         if loc.count():
             try:
                 loc.first.click(timeout=3000)
-                print("  已点「先收起」关闭弹窗")
+                step("点「先收起」关闭弹窗")
                 page.wait_for_timeout(600)
                 break
             except Exception:
                 pass
-    return False, cd
+
+    trace = rec.records[-1]["trace"] if (rec and rec.records) else []
+    reason = cd and "cooldown" or classify_failure(trace, str(kind))
+    step("%.0f 秒内未确认成功，失败原因=%s(%s)"
+         % (effective_wait, reason, explain(reason)))
+    return done(False, reason, cd, before)
 
 
 def main(kinds=("hourly", "daily"), budget_min=330):
     LABELS = {"daily": "每日签到", "hourly": "整点补给"}
     AVAIL = {"daily": "dailyAvailable", "hourly": "hourlyAvailable"}
     deadline = time.time() + budget_min * 60
+    rec = Recorder(os.path.join(HERE, "attempts.json"))
 
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
@@ -215,7 +322,14 @@ def main(kinds=("hourly", "daily"), budget_min=330):
             waits = []
             for k in list(pending):
                 label = LABELS[k]
-                ok, cd = try_claim(page, label, AVAIL[k])
+                rec.begin(k, label)
+                try:
+                    ok, cd = try_claim(page, label, AVAIL[k], rec=rec)
+                except Exception as e:
+                    print("  本轮异常: %s" % e)
+                    rec.step("外层异常: %s: %s" % (type(e).__name__, e))
+                    rec.end("fail", "solver_exception", None, None)
+                    ok, cd = False, None
                 if ok:
                     pending.pop(k, None)
                 elif cd:
@@ -235,6 +349,7 @@ def main(kinds=("hourly", "daily"), budget_min=330):
             open_wallet(page)
 
         print("\n结束。未完成:", list(pending) if pending else "无")
+        rec.summary()
         ctx.close()
         return 0 if not pending else 1
 

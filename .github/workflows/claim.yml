@@ -56,12 +56,13 @@ jobs:
           xvfb-run -a --server-args="-screen 0 1600x900x24" \
             python claim_retry.py hourly,daily
 
-      - name: 失败时留证据
-        if: failure()
+      - name: 留存尝试记录与截图
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gui-shots
+          name: claim-log
           path: |
+            attempts.json
             gui_*.png
             gui.log
           if-no-files-found: ignore

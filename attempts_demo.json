@@ -1,0 +1,56 @@
+{
+  "records": [
+    {
+      "seq": 1,
+      "at": "2026-11-30 10:54:03",
+      "kind": "hourly",
+      "label": "整点补给",
+      "outcome": "fail",
+      "reason": "seal_failed",
+      "trace": [
+        "点击 整点补给 领取",
+        "弹窗出现: 投喂鱼干 · 领整点补给",
+        "[feed] 第 1 次: dx=5 frames=1",
+        "解题返回: handled=False kind=seal"
+      ],
+      "cooldown": 299,
+      "balance": 0,
+      "elapsed": 0.0
+    },
+    {
+      "seq": 2,
+      "at": "2026-11-30 10:54:03",
+      "kind": "daily",
+      "label": "每日签到",
+      "outcome": "success",
+      "reason": "success",
+      "trace": [
+        "点击 每日签到 领取"
+      ],
+      "cooldown": null,
+      "balance": 460000,
+      "elapsed": 0.0
+    }
+  ],
+  "reasons": {
+    "success": "领取成功",
+    "already": "已领过/不可领",
+    "no_button": "找不到领取按钮",
+    "click_error": "点击领取抛异常",
+    "no_dialog": "点击后无弹窗且余额未变",
+    "unsupported_type": "题型不支持（拂尘扫灰/摇签寻吉）",
+    "reroll_exhausted": "换题次数用尽仍未遇到可解题型",
+    "reroll_noeffect": "换题未生效（题目/画卷没变）",
+    "solver_exception": "解题器抛异常",
+    "seal_failed": "朱印归正：角度已对准但判定未过",
+    "seal_drag_dead": "朱印归正：拖动未生效",
+    "seal_no_angle": "朱印归正：测不出角度",
+    "feed_failed": "投喂鱼干：采样未命中或点击无效",
+    "feed_no_canvas": "投喂鱼干：找不到画布",
+    "scrub_skipped": "拂尘扫灰：主动跳过",
+    "relic_skipped": "摇签寻吉：主动跳过",
+    "timeout": "限时内未确认到领取成功",
+    "cooldown": "站点冷却中",
+    "unknown": "未归类"
+  }
+}
