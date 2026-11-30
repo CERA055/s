@@ -299,7 +299,13 @@ def try_claim(page, label, avail_key, wait_sec=45, verbose=True, rec=None):
     return done(False, reason, cd, before)
 
 
-def main(kinds=("hourly", "daily"), budget_min=330):
+def main(kinds=("hourly", "daily"), budget_min=25):
+    """budget 25 分钟：hourly 每小时刷新，一次 run 没必要跑几小时。
+
+    之前给 330 分钟，结果单次 run 跑了 2 小时（10:05Z→12:08Z），
+    把后面几个小时的 cron 全卡成 pending，11:05Z 直接被取消。
+    25 分钟内足够试 4~5 次，剩下的交给下一个 cron。
+    """
     LABELS = {"daily": "每日签到", "hourly": "整点补给"}
     AVAIL = {"daily": "dailyAvailable", "hourly": "hourlyAvailable"}
     deadline = time.time() + budget_min * 60

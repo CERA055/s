@@ -25,7 +25,9 @@ concurrency:
 jobs:
   claim:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    # 30 分钟足够：脚本自身预算 25 分钟，留 5 分钟给装依赖。
+    # 之前设 350 分钟导致单次 run 跑 2 小时，把后续 cron 全卡成 pending。
+    timeout-minutes: 30
     env:
       TZ: Asia/Shanghai
 
