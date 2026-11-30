@@ -87,22 +87,39 @@ def _shape_mask(im):
     inside = ((yy - cy) ** 2 + (xx - cx) ** 2) <= r * r
     bw = np.where(inside, bw, 255).astype(np.uint8)
 
-    # 圆内两侧的像素各算一个连通块，取"包含中心"的那块
+    # 前景判据：圆内「不与圆边界接触」的那一块。
+    # 猫头被背景包住，必然不碰圆边；背景则贴在圆边上。
+    # 不能用「包含中心点」——猫头中间有白眼睛/白鼻子，中心常落在空洞里。
     m_white = (bw > 127).astype(np.uint8)
     m_black = 1 - m_white
-    n1, lab1 = _cv2.connectedComponents(m_white, 8)
-    n2, lab2 = _cv2.connectedComponents(m_black, 8)
-    ci, cj = int(round(cy)), int(round(cx))
 
-    pick = None
-    if n1 > 1:
-        lw = lab1[ci, cj]
-        if lw != 0:                      # 中心落在白块里
-            pick = (lab1 == lw).astype(np.uint8)
-    if pick is None and n2 > 1:
-        lb = lab2[ci, cj]
-        if lb != 0:                      # 中心落在黑块里
-            pick = (lab2 == lb).astype(np.uint8)
+    def pick_enclosed(m):
+        n, lab, stats, _ = _cv2.connectedComponentsWithStats(m, 8)
+        hh, ww = m.shape
+        touches = set()
+        rr = int(min(hh, ww) * 0.44)
+        yy2, xx2 = np.mgrid[0:hh, 0:ww]
+        ring = (((yy2 - hh / 2.0) ** 2 + (xx2 - ww / 2.0) ** 2) > (rr * 0.97) ** 2) & \
+               (((yy2 - hh / 2.0) ** 2 + (xx2 - ww / 2.0) ** 2) <= (rr * 1.02) ** 2)
+        for l in np.unique(lab[ring]):
+            if l != 0:
+                touches.add(int(l))
+        best_l, best_a = 0, 0
+        for l in range(1, n):
+            if l in touches:
+                continue
+            a = int(stats[l, _cv2.CC_STAT_AREA])
+            if a > best_a:
+                best_a, best_l = a, l
+        if best_l == 0:
+            return None
+        return (lab == best_l).astype(np.uint8)
+
+    pick = pick_enclosed(m_white)
+    if pick is None or pick.sum() < 200:
+        alt = pick_enclosed(m_black)
+        if alt is not None and alt.sum() > (pick.sum() if pick is not None else 0):
+            pick = alt
     if pick is None:                     # 兜底：面积较小的那块
         pick = m_white if m_white.sum() <= m_black.sum() else m_black
 
