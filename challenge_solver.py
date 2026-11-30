@@ -69,9 +69,14 @@ _TEMPLATE_MASK = None
 def _shape_mask(im):
     """把图像压成"纯形状"二值掩码，与配色无关。
 
-    - 灰度 + Otsu：自动分前景/背景
-    - 圆形裁切：只保留中间 44% 半径内，丢掉外圈装饰
-    - 双极性自适应：配色每局会翻转，取面积较小的那块当主体
+    关键：极性判定必须与旋转无关。
+
+    之前用「取面积较小的一侧」，结果图像一转，面积占比就跨过 50%，
+    前景/背景会翻转 —— 导致 0° 和 180° 的 IoU 几乎一样高，
+    算法随机挑一个，实测就偏了 177°（用户看图确认 +180° 才是正立）。
+
+    改法：猫头一定盖住画面中心，所以「包含中心像素的连通块」就是前景，
+    这个判据在任何旋转下都成立。
     """
     a = np.array(im.convert("L"))
     _, bw = _cv2.threshold(a, 0, 255, _cv2.THRESH_BINARY + _cv2.THRESH_OTSU)
@@ -81,10 +86,29 @@ def _shape_mask(im):
     r = min(h, w) * 0.44
     inside = ((yy - cy) ** 2 + (xx - cx) ** 2) <= r * r
     bw = np.where(inside, bw, 255).astype(np.uint8)
-    m = (bw > 127).astype(np.uint8)
-    if m.sum() > m.size * 0.5:
-        m = 1 - m
-    return m
+
+    # 圆内两侧的像素各算一个连通块，取"包含中心"的那块
+    m_white = (bw > 127).astype(np.uint8)
+    m_black = 1 - m_white
+    n1, lab1 = _cv2.connectedComponents(m_white, 8)
+    n2, lab2 = _cv2.connectedComponents(m_black, 8)
+    ci, cj = int(round(cy)), int(round(cx))
+
+    pick = None
+    if n1 > 1:
+        lw = lab1[ci, cj]
+        if lw != 0:                      # 中心落在白块里
+            pick = (lab1 == lw).astype(np.uint8)
+    if pick is None and n2 > 1:
+        lb = lab2[ci, cj]
+        if lb != 0:                      # 中心落在黑块里
+            pick = (lab2 == lb).astype(np.uint8)
+    if pick is None:                     # 兜底：面积较小的那块
+        pick = m_white if m_white.sum() <= m_black.sum() else m_black
+
+    # 圆外一律清掉
+    pick = np.where(inside, pick, 0).astype(np.uint8)
+    return pick
 
 
 def _load_template():

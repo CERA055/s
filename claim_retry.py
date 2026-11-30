@@ -351,8 +351,19 @@ def main(kinds=("hourly", "daily"), budget_min=25):
             if sleep_s <= 0:
                 break
             print("\n等 %d 分 %d 秒后重试…" % (sleep_s // 60, sleep_s % 60))
-            page.wait_for_timeout(int(sleep_s * 1000))
-            open_wallet(page)
+            # 等待期间页面可能被关掉（浏览器崩溃/被外部关闭），用 time.sleep 而不是
+            # page.wait_for_timeout，避免直接抛 TargetClosedError 让整轮中断。
+            time.sleep(sleep_s)
+            try:
+                open_wallet(page)
+            except Exception as e:
+                print("  等待后页面不可用（%s），重建" % type(e).__name__)
+                try:
+                    page = ctx.new_page()
+                    open_wallet(page)
+                except Exception as e2:
+                    print("  重建失败，结束本轮:", e2)
+                    break
 
         print("\n结束。未完成:", list(pending) if pending else "无")
         rec.summary()
