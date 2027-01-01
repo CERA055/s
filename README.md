@@ -175,7 +175,7 @@ python test_stepup.py
 
 ## 十、cookie 过期怎么办
 
-Discord OAuth 的 session 会失效（实测约 28~30 天）。表现：run 只跑几秒就结束，
+Discord OAuth 的 session 会失效（实测约 3~4 周）。表现：run 只跑几秒就结束，
 日志写 `登录态失效：/api/wallet 返回 401`，原因 `auth_expired`，并且 job 变红。
 
 重新拿 cookie 一条命令：
