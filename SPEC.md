@@ -518,8 +518,11 @@ gh secret set S_COOKIE < cookie.txt
 gh secret list          # 能看到 S_COOKIE 及更新时间
 ```
 
-**Secret 缺失或过期的症状**：runner 上打开的是未登录页，25 分钟里反复 `no_button`，
-而 job 仍然是绿的（`continue-on-error: true`）。**要看日志与 artifact，不要看绿灯。**
+**Secret 缺失或过期的症状**：`/api/wallet` 返回 `401` → 原因记为 `auth_expired`，
+脚本在第一次尝试时就退出（退出码 `2`），workflow 的「登录失效时让 job 变红」步骤把 run 标红。
+
+> 这条快速失败是 2027-01-01 补的。此前 cookie 过期后脚本会空转 25 分钟、反复 `no_button`、
+> job 还是绿的，实际断了 6 天没人发现。
 
 ### 6.3 第三步：手工跑通一次（先别接定时器）
 
@@ -671,12 +674,23 @@ jobs:
           pip install --quiet patchright requests numpy pillow opencv-python-headless
 
       - name: 按站点冷却时间重试领取
+        id: claim
         continue-on-error: true
         env:
           S_COOKIE: ${{ secrets.S_COOKIE }}
         run: |
+          set +e
           xvfb-run -a --server-args="-screen 0 1600x900x24" \
             python claim_retry.py hourly,daily
+          echo "CLAIM_RC=$?" >> "$GITHUB_ENV"
+
+      # 退出码 2 = 登录态失效。其它失败（冷却没等到、题型过不去）保持绿色，只留 artifact；
+      # cookie 过期必须让人看见，所以单独让 job 变红。
+      - name: 登录失效时让 job 变红
+        if: env.CLAIM_RC == '2'
+        run: |
+          echo "::error::S_COOKIE 已过期（/api/wallet 401）。本机跑 python capture_login.py --push 重新登录并更新 Secret。"
+          exit 1
 
       - name: 留存尝试记录与截图
         if: always()
@@ -703,13 +717,13 @@ jobs:
 
 | 会过期的 | 过期表现 | 处理 |
 |---|---|---|
-| `S_COOKIE` | 日志反复 `no_button`，或页面停在登录页 | 重新登录取 cookie，覆盖 Secret：`gh secret set S_COOKIE < cookie.txt` |
+| `S_COOKIE` | `auth_expired`（`/api/wallet` 401），job 变红 | 本机 `python capture_login.py --push`（登录 + 写 cookie + 更新 Secret 一条命令） |
 | PAT | cron-job.org 的 Test run 返回 401 | 重新生成，改 cron-job.org 的 Header |
 | 仓库 60 天无提交 | GitHub 自动停用 `schedule` 触发器 | 本方案靠 `workflow_dispatch`，不受影响；想恢复 schedule 推一次提交即可 |
 
-**关于"绿灯"**：领取那一步带 `continue-on-error: true`，脚本退出码非 0 时 job 依然是绿的，
-所以**不要把 GitHub 失败邮件当监控**。想恢复红灯告警，删掉那一行（代价是每次失败都发邮件）。
-唯一可靠的判据是 artifact 里 `attempts.json` 的 `outcome`。
+**关于"绿灯"**：领取步骤带 `continue-on-error: true`，所以「预算内没领到」（退出码 1）job 依旧绿色；
+**只有登录态失效（退出码 2）会把 job 标红**。也就是说红灯 = 需要人去重新登录，绿灯不代表领到了 ——
+领没领到看 artifact 里 `attempts.json` 的 `outcome`。
 
 ### 6.10 部署故障排查表
 
@@ -719,7 +733,8 @@ jobs:
 | run 卡在 checkout 失败 | 私有仓库额度耗尽 / 账单问题 | 改 Public，或换账号 |
 | `xvfb-run: command not found` | 漏装 xvfb | 检查 apt 那一步是否被执行 |
 | `[warn] challenge_solver 不可用: No module named 'cv2'` | 漏装 `opencv-python-headless`（§6.8 已含，抄漏了） | 补进 pip 行 |
-| 一直 `no_button` | Secret 缺失 / 过期 / 名字拼错 | 按 §6.2 重写 |
+| `auth_expired`、job 红 | Secret 缺失 / 过期 / 名字拼错 | 按 §6.2 重写；本机 `python capture_login.py --push` |
+| 一直 `no_button` 但没红 | 旧代码（无 auth 检测） | 确认跑的是含 `wallet_status` 的版本 |
 | Chrome 起不来或卡在 Turnstile | 没写 `channel="chrome"`，或 `headless=True` | 见 §1.2 |
 | 每小时都没新 run | cron-job.org 任务未 Enable，或邮箱未激活 | 任务页 Test run |
 | run 很密集但大量 pending | `timeout-minutes` 或 `budget_min` 设大了 | 回到 30 / 25 |
@@ -748,6 +763,7 @@ jobs:
 |---|---|
 | `success` | 领取成功 |
 | `already` | 已领过/不可领 |
+| `auth_expired` | 登录态失效（`/api/wallet` 401），退出码 2 |
 | `no_button` | 找不到领取按钮 |
 | `click_error` | 点击抛异常 |
 | `no_dialog` | 点击后无弹窗且余额未变 |
