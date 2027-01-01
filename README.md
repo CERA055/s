@@ -1,4 +1,7 @@
-# casino.soliumbra.com 自动领取（后台版）
+﻿# casino.soliumbra.com 自动领取（后台版）
+
+> **本文档是历史记录**：§一~§三、§五~§十一 描述早期「纯 HTTP + 打码平台」方案（已被站点自研微试炼淘汰）。
+> 现在跑的是 `claim_retry.py` + `challenge_solver.py`（xvfb + 有头 Chrome）；从零复现看 [SPEC.md](SPEC.md)，云端步骤见其 §6。
 
 ## 一、Cloudflare 是怎么拦的
 
@@ -49,48 +52,27 @@ if (Z === "hourly" && z instanceof Ze && z.code === "hourly_turnstile_required")
 **手机后台不可靠的根因**：Android Doze 在锁屏静止后会把进程冻住，`crond` 到点根本不触发，
 唤醒后才补跑一次。`crond` 在 Termux 里就废在这儿，所以下面给的是 `while` + `wakelock` 轮询版。
 
-## 四、GitHub Actions（推荐）
+## 四、GitHub Actions（当前方案）
 
-### 1. 建仓
+> 本节已按 2026-12 的现状重写。完整从零步骤（建仓 → Secret → fine-grained PAT →
+> cron-job.org → 验收 → 排错）在 [**SPEC.md §6**](SPEC.md#6-第四阶段部署到云端)。
 
-把本目录推成一个仓库（private 就行）：
+现在云端跑的是 `claim_retry.py` + `challenge_solver.py`：xvfb + 有头 Chrome 过 Turnstile，
+再由解题器处理站点的「微试炼」题型，失败按站点冷却时间等待后重试。**不再是纯 HTTP 方案**，
+所以旧版这里的 CapSolver / Telegram 变量都不需要了。
 
-```bash
-git init && git add . && git commit -m init
-git branch -M main
-git remote add origin git@github.com:<你>/s.git
-git push -u origin main
-```
-
-`.github/workflows/claim.yml` 已经在正确位置。**别把 `cookie.txt` 提交上去** ——
-脚本优先读环境变量，仓库里不需要真文件（建议加 `.gitignore`）。
-
-### 2. 配 Secrets
-
-Repo → Settings → Secrets and variables → Actions → New repository secret：
-
-| Name | 值 |
+| 项 | 现状 |
 |---|---|
-| `S_COOKIE` | 浏览器里复制的完整 Cookie 头（含 `cf_clearance`、`__cf_bm`） |
-| `CAPSOLVER_KEY` | CapSolver 的 key（可选，但 hourly 大概率需要） |
-| `YESCAPTCHA_KEY` | 备选打码平台（可选） |
-| `TELEGRAM_BOT_TOKEN` | 可选，失败时推送到 Telegram |
-| `TELEGRAM_CHAT_ID` | 可选 |
+| 入口 | `workflow_dispatch`（cron-job.org 每小时 :05 打 dispatch API） |
+| 兜底 | GitHub 自带 `cron: "13 * * * *"`，实测极不可靠，忽略它 |
+| 单次 run | `timeout-minutes: 30`，脚本自身预算 25 分钟 |
+| Secret | 只有 `S_COOKIE`（整条 Cookie 头）一个 |
+| 仓库可见性 | **Public**（Actions 分钟不限；private 的 2000 分钟/月撑不住 24×30min/天） |
 
-### 3. 试跑
+试跑：Actions → s → Run workflow，日志里出现 `=== 第 1 轮` 与 `确认到账！赠金` 即通。
 
-Actions → s → Run workflow。看日志里 `登录态 OK` 和 `汇总 -> ...`。
-
-### 4. 已知限制
-
-- **schedule 会延迟**：GitHub 官方说明高峰期可能延迟几分钟到十几分钟，`cron: "3 * * * *"`
-  实际可能在 `:05 ~ :18` 之间跑。整点补给若是「整点后一段时间内可领」就不影响；若卡得很死，
-  改成提前触发或干脆换 VPS。
-- **private repo 连续 60 天无 commit 会被自动停掉 schedule**。加个每月空的 commit，或者用
-  workflow 自己 keep-alive。
-- **免费额度**：private repo 每月 2000 分钟，每小时 1 次 × 每次 <1 分钟 ≈ 720 分钟，够用。
-  public repo 全免费（但别把 cookie 放 public）。
-
+`continue-on-error: true` 让领取失败时 job 依旧显示绿色，**不要用绿灯/失败邮件当监控**，
+判据只有 artifact `claim-log/attempts.json` 里的 `outcome`。
 ## 五、手机 Termux（cookie 不出本机）
 
 ```bash
@@ -149,17 +131,17 @@ python test_stepup.py
 
 ---
 
-## 八、当前部署状态（2026-11-27 00:25）
+## 八、部署快照（2026-11-27，历史）
 
 | 项 | 值 |
 |---|---|
-| 仓库 | https://github.com/CERA055/s （private） |
+| 仓库 | https://github.com/CERA055/s （快照时为 private，现已 public） |
 | 工作流 | `claim.yml`，`cron: "3 * * * *"` → 每小时第 3 分跑 |
 | Secret | `S_COOKIE`（`s_session` 那一条，53 字节） |
 | 首次验证 | run 45858142698，14s，全绿 |
 | 实测领取 | 2026-11-27 00:00:52 daily +700000；00:01:00 hourly +140000，全程未触发 Turnstile |
 
-> schedule 只在**默认分支**上生效，所以 `git branch -M main` 那步是必须的。
+> 以上是 2026-11-27 纯 HTTP 方案时期的快照。当前部署：仓库 **public**、入口 `workflow_dispatch`（cron-job.org 每小时 :05）、`timeout-minutes: 30`、脚本预算 25 分钟；详见 §四 与 SPEC.md §6。
 
 ## 九、配置时踩到的坑（都是真踩出来的）
 
