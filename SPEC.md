@@ -1,4 +1,4 @@
-# 自动签到系统 · 从零复现技术规范
+﻿# 自动签到系统 · 从零复现技术规范
 
 > **这份文档的用途**：交给一个没有任何上下文的 AI（或工程师），它能仅凭本文档从零构建出
 > 「定时自动完成站点签到/领取 → 自动破解站点自研挑战 → 拿到奖励」的完整系统，
@@ -35,6 +35,12 @@
 
 保存为环境变量 `S_COOKIE`（云端）或本地文件 `cookie.txt`。
 解析时注意：可能带 `Cookie:` 前缀、可能有 UTF-8 BOM、可能多行 —— 都要容错。
+
+### 1.1.1 目标站点地址
+
+本文档里站点域名统一脱敏为 `example.com`。代码里只有两处常量要改成真实域名：
+`BASE = "https://example.com"` 与 `load_cookies()` 里 cookie 的 `"domain"` 字段（都在 `claim_retry.py`）。
+云端判定成功与否与域名无关，只与 cookie 和选择器有关。
 
 ### 1.2 运行时依赖
 
@@ -96,6 +102,9 @@ GitHub Actions（ubuntu-latest, timeout 30min）
 | `claim_retry.py` | 主流程：领取循环、冷却解析、等待重试 | 360 |
 | `attempt_log.py` | 每轮记录 outcome/reason/trace，输出 JSON | 170 |
 | `.github/workflows/claim.yml` | CI 编排 | 70 |
+
+外加一个**资源文件** `seal_tmpl_real.png`（朱印归正模板，来源见 §4.2）—— 它必须随代码一起入库，
+缺了它 `solve_seal()` 直接返回失败，而且日志里只有一行 warn。
 
 **其余文件都是历史调试脚本，不要新建，也不要参考。**
 
@@ -397,65 +406,323 @@ if not st.get("ok"):
 
 ## 6. 第四阶段：部署到云端
 
-### 6.1 GitHub Actions workflow 要点
+**目标**：本地机器关机也有产出。定时器在外部（cron-job.org），执行体在 GitHub Actions，
+两者之间只靠一条 `POST .../dispatches` 的 HTTP 调用连接。
+
+```
+你的电脑（关机）
+      │
+cron-job.org  ──每小时 :05──▶  GitHub dispatch API（Bearer PAT）
+                                      │
+                                      ▼
+                          GitHub Actions run（ubuntu-latest，≤30 分钟）
+                                      │  xvfb + 有头 Chrome + S_COOKIE
+                                      ▼
+                          attempts.json → artifact claim-log
+```
+
+### 6.0 部署前必须定下的三件事
+
+| # | 决定 | 理由 |
+|---|---|---|
+| 1 | 仓库 **Public** | Public 仓库的 `ubuntu-latest` 分钟数不计费。Private 免费额度 2000 分钟/月；本方案单次 run 最多 30 分钟，一天 24 发就是 12 小时，几天就烧完。 |
+| 2 | 登录态走 **Secret `S_COOKIE`** | Runner 上没有浏览器 profile。`load_cookies()` 依次读 `S_COOKIE` 和 `cookie.txt`，前者为空才回退到后者。 |
+| 3 | 触发走 **外部 cron + PAT** | GitHub 自带 `schedule` 实测 11 小时只触发 1 次（见 §8）。 |
+
+> 下文 `OWNER` 是你的 GitHub 用户名，仓库名固定为 `s`。改仓库名不影响脚本，但要同步改 §6.6 的 URL。
+
+### 6.1 第一步：建仓库并推代码
+
+#### 6.1.1 必须入库的 5 个文件
+
+| 文件 | 作用 |
+|---|---|
+| `claim_retry.py` | 主循环、冷却解析、等待重试、cookie 注入 |
+| `challenge_solver.py` | 四题型求解器 |
+| `attempt_log.py` | 记录器（`Recorder` / `explain`） |
+| `seal_tmpl_real.png` | 朱印归正模板。**缺了它 `solve_seal()` 直接返回失败**（§4.2） |
+| `.github/workflows/claim.yml` | CI 编排，全文见 §6.8 |
+
+可选：`README.md`。**不要入库**：`patch_*.py`、`probe_*.py`、`daemon.py`、`gui_claim.py`、`collect_*.py`、`hunt_*.py` ——
+都是历史调试脚本，只会误导后来者（§2.1）。
+
+#### 6.1.2 绝对不能入库的文件
+
+| 文件 | 内容 |
+|---|---|
+| `cookie.txt` | 整条会话 cookie，等同账号密码 |
+| `pot.txt` | PAT 明文 |
+| `.browser/` | Playwright profile，含登录态且 20MB+ |
+
+`.gitignore` 至少包含：
+
+```
+cookie.txt
+pot.txt
+.browser/
+attempts.json
+seal_samples/
+__pycache__/
+*.pyc
+```
+
+`attempts.json` 与 `seal_samples/` 是运行时产物，由 artifact 收集，不需要入库。
+
+#### 6.1.3 建仓 + 首次推送
+
+网页：<https://github.com/new> → Repository name `s` → **Public** → 不勾 Add a README / .gitignore / license（避免与本地冲突）→ Create repository。
+
+```bash
+cd s
+git init -b main
+git add claim_retry.py challenge_solver.py attempt_log.py seal_tmpl_real.png \
+        .github/workflows/claim.yml .gitignore
+git commit -m "init: auto claim"
+git remote add origin https://github.com/OWNER/s.git
+git push -u origin main
+```
+
+**推之前自查**（有输出就是有问题）：
+
+```bash
+git ls-files | grep -Ei 'cookie|pot\.txt|\.browser'
+```
+
+误推过 cookie 的处理：`git rm --cached cookie.txt` 提交并推送 → **立刻在站点上登出所有会话再重新登录**。
+删掉提交没有用，历史还在。
+
+#### 6.1.4 确认 Actions 是开的
+
+仓库 → **Settings → Actions → General**：
+
+- Actions permissions：`Allow all actions and reusable workflows`
+- Workflow permissions：`Read repository contents and packages permissions`（本 workflow 不回写仓库）
+
+新建仓库默认如此；**fork 出来的仓库 Actions 默认关闭**，这一栏必须手动打开。
+
+### 6.2 第二步：写入 Secret `S_COOKIE`
+
+1. 浏览器登录站点 → F12 → Network → 点开任意一个请求 → Request Headers → 复制整条 `Cookie:` 的值。
+2. 仓库 → **Settings → Secrets and variables → Actions → New repository secret**
+   - Name：`S_COOKIE`（大小写敏感）
+   - Secret：整条字符串，形如 `a=1; b=2; s_session=...`
+3. Add secret。保存后**只能覆盖、读不回**，界面看不到是正常的。
+
+`load_cookies()` 已做容错，可以放心直接粘：带 `Cookie:` 前缀、带 BOM、多行、每个 `name=value` 单独一行都能解析。
+规则是：去 `Cookie:` 前缀 → 换行替换为 `;` → 按 `;` 切分 → 只取含 `=` 的段。
+
+命令行等价写法：
+
+```bash
+gh secret set S_COOKIE < cookie.txt
+gh secret list          # 能看到 S_COOKIE 及更新时间
+```
+
+**Secret 缺失或过期的症状**：runner 上打开的是未登录页，25 分钟里反复 `no_button`，
+而 job 仍然是绿的（`continue-on-error: true`）。**要看日志与 artifact，不要看绿灯。**
+
+### 6.3 第三步：手工跑通一次（先别接定时器）
+
+Actions → 左侧 workflow `s` → 右上 **Run workflow** → Branch 选 `main` → Run workflow。
+
+半分钟后点进 run，按顺序确认：
+
+| 步骤 | 期望 |
+|---|---|
+| checkout / setup-python | 成功 |
+| 装 xvfb 和依赖 | 成功，pip 行含 `opencv-python-headless` |
+| 按站点冷却时间重试领取 | 出现 `=== 第 1 轮` 开头的日志 |
+| Artifacts | 有 `claim-log`，其中的 `attempts.json` 能下载 |
+
+日志出现下面任一行，说明 cookie、浏览器、xvfb 都通了：
+
+```
+确认到账！赠金 92000
+已领过 / hourlyAvailable=False
+```
+
+### 6.4 第四步：生成 fine-grained PAT
+
+GitHub → 头像 → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**。
+
+| 字段 | 填法 |
+|---|---|
+| Token name | `s-dispatch` |
+| Expiration | 90 days（到期前换新，见 §6.9） |
+| Resource owner | 你自己（必须与仓库 OWNER 同一账号） |
+| Repository access | **Only select repositories** → `s` |
+| Repository permissions → Actions | **Read and write** |
+| Repository permissions → Metadata | Read-only（自动勾选，保留） |
+
+其余权限全部 `No access`。Generate 之后**立刻复制**，关掉页面就再也看不到。
+
+把 token 存到 `pot.txt`（已在 `.gitignore`）。丢了只能重新生成，没有找回入口。
+
+> 权限不够的症状：dispatch 返回 `403 Resource not accessible by personal access token`。
+> 少 `Actions` 写权限、或 token 属于别的账号 → `404 Not Found`（GitHub 用 404 隐藏资源是否存在）。
+
+### 6.5 第五步：验证 dispatch API
+
+先别碰 cron，命令行打一发，确认是 `204`：
+
+```bash
+curl -i -X POST \
+  -H "Accept: application/vnd.github+json" \
+  -H "Authorization: Bearer PASTE_PAT" \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  https://api.github.com/repos/OWNER/s/actions/workflows/claim.yml/dispatches \
+  -d '{"ref":"main"}'
+```
+
+```powershell
+$h = @{ Authorization = "Bearer $env:S_PAT"; Accept = "application/vnd.github+json" }
+Invoke-RestMethod -Method Post -Headers $h -ContentType "application/json" `
+  -Uri "https://api.github.com/repos/OWNER/s/actions/workflows/claim.yml/dispatches" `
+  -Body '{"ref":"main"}'
+```
+
+成功：`HTTP/2 204`、空响应体；Actions 页面多出一条 `Manually run workflow`（event = `workflow_dispatch`）。
+
+| 返回 | 原因 |
+|---|---|
+| `401 Bad credentials` | PAT 抄错、已过期、带了多余空格或引号 |
+| `403 Resource not accessible by personal access token` | PAT 没有 Actions 写权限 |
+| `404 Not Found` | OWNER / 仓库名 / 文件名写错；PAT 没授权到该仓库；或 `claim.yml` 尚不在默认分支 |
+| `422 No ref found for: main` | 分支名不是 `main`，改成真实分支名 |
+
+### 6.6 第六步：cron-job.org 建任务
+
+1. 注册 <https://cron-job.org>，**点邮件里的激活链接**（不激活任务不会执行）。
+2. Console → **Cronjobs → Create cronjob**，按下表填：
+
+| 字段 | 值 |
+|---|---|
+| Title | `s claim dispatch` |
+| URL | `https://api.github.com/repos/OWNER/s/actions/workflows/claim.yml/dispatches` |
+| Execution schedule | 每小时第 5 分钟：`5 * * * *`（或界面选 Every hour / minute 5） |
+| Request method | `POST` |
+| Request body | `{"ref":"main"}` |
+| Header 1 | `Authorization: Bearer PASTE_PAT` |
+| Header 2 | `Accept: application/vnd.github+json` |
+| Header 3 | `Content-Type: application/json` |
+| Enable job | ✔ |
+
+3. 先点 **Test run**：应显示 `204`（cron-job.org 只把 2xx 当成功）。401/403/404 回 §6.5 的表。
+4. Save。之后每小时 :05 自动打一发。
+
+时区不用管：`5 * * * *` 是"每小时第 5 分钟"，与 UTC / 本地时区无关。
+免费档足够（本方案 1 个任务）。任务页可以打开 "Store responses" 看最近几次返回码 ——
+但 dispatches 只会返回 204，它证明"触发了"，证明不了"领到了"，别把它当监控。
+
+**为什么不用 cron-job.org 直接跑脚本？** 它只能发 HTTP 请求，没有 shell。PAT 是这条链路绕不开的代价。
+
+### 6.7 第七步：闭环验收
+
+- [ ] 手动 Run workflow 能拿到 `确认到账！赠金 ...`（或 `already`）
+- [ ] 过了 :05，Actions 列表新增一条 run，event = `workflow_dispatch`，actor = 你
+- [ ] 该 run 的 artifact `claim-log/attempts.json` 中最后一条 `outcome` 为 `success` 或 `already`
+- [ ] 本地电脑关机，次日仍有每小时一条 run
+
+用 `gh` 复查：
+
+```bash
+gh run list --workflow=claim.yml --limit 10
+gh run view <run-id> --log | grep -E '确认到账|尝试汇总|原因='
+```
+
+### 6.8 workflow 全文（原样复制到 `.github/workflows/claim.yml`）
 
 ```yaml
+name: s
+
 on:
   schedule:
-    - cron: "13 * * * *"      # GitHub 自己的 cron，极不可靠，仅作兜底
-  workflow_dispatch:           # 主要靠外部触发
+    - cron: "13 * * * *"      # GitHub 自己的 cron，仅兜底，不可靠
+  workflow_dispatch:          # 主入口：由 cron-job.org 打这个
 
 concurrency:
   group: claim
-  cancel-in-progress: false    # 排队而非取消
+  cancel-in-progress: false   # 排队，不取消正在跑的
 
 jobs:
   claim:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      TZ: Asia/Shanghai
+
     steps:
-      - checkout / setup-python 3.12
-      - sudo apt-get install -y xvfb fonts-noto-cjk
-      - pip install patchright requests numpy pillow opencv-python-headless
-      - xvfb-run -a --server-args="-screen 0 1600x900x24" \
-          python claim_retry.py hourly,daily
-      - if: always()
-        upload-artifact: attempts.json + seal_samples/*.png
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 缓存 pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-patchright-v2
+
+      - name: 装 xvfb 和依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb fonts-noto-cjk
+          pip install --quiet patchright requests numpy pillow opencv-python-headless
+
+      - name: 按站点冷却时间重试领取
+        continue-on-error: true
+        env:
+          S_COOKIE: ${{ secrets.S_COOKIE }}
+        run: |
+          xvfb-run -a --server-args="-screen 0 1600x900x24" \
+            python claim_retry.py hourly,daily
+
+      - name: 留存尝试记录与截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: claim-log
+          path: |
+            attempts.json
+            seal_samples/*.png
+            gui_*.png
+            gui.log
+          if-no-files-found: ignore
 ```
 
-**⚠️ `opencv-python-headless` 不能漏**。缺了它 `import cv2` 失败，
-整个解题器变成 `None`，表现为"点完按钮就干等 45 秒超时"，
-而且**日志里只有一行 `[warn] challenge_solver 不可用: No module named 'cv2'`**，极易被忽略。
+三个数字，改之前先想清楚：
 
-### 6.2 外部定时触发
+| 值 | 位置 | 为什么是它 |
+|---|---|---|
+| `timeout-minutes: 30` | job | 脚本预算 25 分钟 + 5 分钟装依赖。设 350 会让单次 run 跑 2 小时，把后续 cron 全卡成 pending 并被取消（§8.6） |
+| `budget_min=25` | `claim_retry.py` | 25 分钟内够试 4~5 次；剩下的交给下一个 cron |
+| `concurrency: claim` + `cancel-in-progress: false` | workflow | 同一时刻只跑一个，后来的排队 |
 
-GitHub 的 `schedule` 实测极不可靠（曾 11 小时只触发 1 次，整点前后是高负载丢弃区）。
-**必须**用外部服务（cron-job.org 免费档即可）每小时 POST：
+### 6.9 长期维护：三样东西会过期
 
-```
-POST https://api.github.com/repos/{OWNER}/{REPO}/actions/workflows/claim.yml/dispatches
-Authorization: Bearer {fine-grained PAT}
-Body: {"ref":"main"}
-```
+| 会过期的 | 过期表现 | 处理 |
+|---|---|---|
+| `S_COOKIE` | 日志反复 `no_button`，或页面停在登录页 | 重新登录取 cookie，覆盖 Secret：`gh secret set S_COOKIE < cookie.txt` |
+| PAT | cron-job.org 的 Test run 返回 401 | 重新生成，改 cron-job.org 的 Header |
+| 仓库 60 天无提交 | GitHub 自动停用 `schedule` 触发器 | 本方案靠 `workflow_dispatch`，不受影响；想恢复 schedule 推一次提交即可 |
 
-PAT 权限：`Actions: Read and write` + `Metadata: Read-only`（后者强制，无害）。
+**关于"绿灯"**：领取那一步带 `continue-on-error: true`，脚本退出码非 0 时 job 依然是绿的，
+所以**不要把 GitHub 失败邮件当监控**。想恢复红灯告警，删掉那一行（代价是每次失败都发邮件）。
+唯一可靠的判据是 artifact 里 `attempts.json` 的 `outcome`。
 
-### 6.3 cookie 注入
+### 6.10 部署故障排查表
 
-云端没有浏览器 profile，必须把 cookie 作为 Secret 注入：
-
-```yaml
-env:
-  S_COOKIE: ${{ secrets.S_COOKIE }}
-```
-
-代码里读 `os.environ["S_COOKIE"]`，解析成 Playwright 的 cookie 数组：
-
-```python
-{"name": k, "value": v, "domain": "example.com", "path": "/"}
-```
-
-**cookie 过期**会让脚本以非 0 退出，job 变红，GitHub 会发邮件告警 —— 这是有意的。
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| workflow 列表里没有 `s` | `claim.yml` 不在默认分支，或路径/大小写错 | 确认 `.github/workflows/claim.yml` 已推到 main |
+| run 卡在 checkout 失败 | 私有仓库额度耗尽 / 账单问题 | 改 Public，或换账号 |
+| `xvfb-run: command not found` | 漏装 xvfb | 检查 apt 那一步是否被执行 |
+| `[warn] challenge_solver 不可用: No module named 'cv2'` | 漏装 `opencv-python-headless`（§6.8 已含，抄漏了） | 补进 pip 行 |
+| 一直 `no_button` | Secret 缺失 / 过期 / 名字拼错 | 按 §6.2 重写 |
+| Chrome 起不来或卡在 Turnstile | 没写 `channel="chrome"`，或 `headless=True` | 见 §1.2 |
+| 每小时都没新 run | cron-job.org 任务未 Enable，或邮箱未激活 | 任务页 Test run |
+| run 很密集但大量 pending | `timeout-minutes` 或 `budget_min` 设大了 | 回到 30 / 25 |
 
 ---
 
