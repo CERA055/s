@@ -175,18 +175,19 @@ python test_stepup.py
 
 ## 十、cookie 过期怎么办
 
-Discord OAuth 的 session 会失效（通常几天到几周）。表现是 workflow 最后那个
-`cookie 有效性` 步骤红掉，GitHub 会给你发邮件。
+Discord OAuth 的 session 会失效（实测约 28~30 天）。表现：run 只跑几秒就结束，
+日志写 `登录态失效：/api/wallet 返回 401`，原因 `auth_expired`，并且 job 变红。
 
-重新拿 cookie 只要：
+重新拿 cookie 一条命令：
 
 ```bash
-python capture_login.py     # 弹 Chrome，登录一次，自动写 cookie.txt
-python deploy.ps1 -SkipRun  # 推送并更新 secret
+python capture_login.py --push   # 弹 Chrome 登录一次，写 cookie.txt 并更新 Secret S_COOKIE
+gh workflow run claim.yml        # 想立刻验证就打一发；不打就等下一个 :05
 ```
 
-`capture_login.py` 用的是持久化 profile（`.browser/`），Discord 那边通常还是登录态，
-点一下就过。
+`capture_login.py` 用持久化 profile（`.browser/`）。隔了一个月，Discord 那边通常也要重新授权
+（可能还要收一次验证码）。没有 `gh` 就手动把 `cookie.txt` 里的值贴到
+Repo → Settings → Secrets → `S_COOKIE`。
 ---
 
 ## 十一、cron 踩坑：整点高负载会直接丢掉任务
