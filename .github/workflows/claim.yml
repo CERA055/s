@@ -51,12 +51,23 @@ jobs:
           pip install --quiet patchright requests numpy pillow opencv-python-headless
 
       - name: 按站点冷却时间重试领取
+        id: claim
         continue-on-error: true
         env:
           S_COOKIE: ${{ secrets.S_COOKIE }}
         run: |
+          set +e
           xvfb-run -a --server-args="-screen 0 1600x900x24" \
             python claim_retry.py hourly,daily
+          echo "CLAIM_RC=$?" >> "$GITHUB_ENV"
+
+      # 退出码 2 = 登录态失效。其它失败（冷却没等到、题型过不去）保持绿色，
+      # 只留 artifact；cookie 过期必须让人看见，所以单独让 job 变红。
+      - name: 登录失效时让 job 变红
+        if: env.CLAIM_RC == '2'
+        run: |
+          echo "::error::S_COOKIE 已过期（/api/wallet 401）。本机跑 python capture_login.py --push 重新登录并更新 Secret。"
+          exit 1
 
       - name: 留存尝试记录与截图
         if: always()

@@ -44,11 +44,29 @@ def launch(p, headless):
         return p.chromium.launch_persistent_context(PROFILE, **common)
 
 
+def push_secret(cookie):
+    """把新 cookie 写进 GitHub Secret S_COOKIE（本机需已 gh auth login）。"""
+    import subprocess
+    try:
+        p = subprocess.run(["gh", "secret", "set", "S_COOKIE"], input=cookie,
+                           text=True, capture_output=True, timeout=60)
+    except Exception as e:
+        print("! 更新 Secret 失败: %s" % e)
+        return False
+    if p.returncode == 0:
+        print("  已更新 GitHub Secret S_COOKIE")
+        return True
+    print("! 更新 Secret 失败: %s" % (p.stderr or p.stdout or "").strip()[:300])
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--timeout", type=int, default=600, help="等登录的秒数")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--poll", type=int, default=2)
+    ap.add_argument("--push", action="store_true",
+                    help="登录成功后顺手 gh secret set S_COOKIE")
     args = ap.parse_args()
 
     with sync_playwright() as p:
@@ -64,7 +82,8 @@ def main():
             try:
                 r = ctx.request.get(BASE + "/api/wallet", timeout=15000)
                 if r.status == 200:
-                    wallet = r.json()
+                    j = r.json() or {}
+                    wallet = j.get("wallet") or j
                     break
                 if r.status == 401:
                     sys.stdout.write(".")
@@ -98,6 +117,8 @@ def main():
         except OSError:
             pass
         print("\n已写入 %s（%d 字节）" % (OUT, len(cookie)))
+        if args.push:
+            push_secret(cookie)
         ctx.close()
         return 0
 

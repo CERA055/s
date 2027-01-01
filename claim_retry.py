@@ -182,12 +182,25 @@ def body_text(page):
         return ""
 
 
-def wallet(page):
+def wallet_status(page):
+    """返回 (wallet 字典, HTTP 状态码)。401 = 登录态失效。"""
     try:
         r = page.request.get(BASE + "/api/wallet", timeout=15000)
-        return (r.json() or {}).get("wallet") or {}
+        st = r.status
+        try:
+            j = r.json()
+        except Exception:
+            j = {}
+        if not isinstance(j, dict):
+            j = {}
+        w = j.get("wallet")
+        return (w if isinstance(w, dict) else {}), st
     except Exception:
-        return {}
+        return {}, 0
+
+
+def wallet(page):
+    return wallet_status(page)[0]
 
 
 def open_wallet(page):
@@ -215,7 +228,10 @@ def try_claim(page, label, avail_key, wait_sec=45, verbose=True, rec=None):
                     (cur or {}).get("bonusBalance"))
         return ok, cooldown
 
-    before = wallet(page)
+    before, st = wallet_status(page)
+    if st == 401:
+        step("登录态失效：/api/wallet 返回 401，S_COOKIE 已过期")
+        return done(False, "auth_expired", None, None)
     if not before.get(avail_key, True):
         step("%s 已领或不可领，跳过" % label)
         return done(True, "already", cur=before)
@@ -321,6 +337,7 @@ def main(kinds=("hourly", "daily"), budget_min=25):
         open_wallet(page)
 
         pending = {k: True for k in kinds}
+        auth_dead = False
         round_no = 0
         while pending and time.time() < deadline:
             round_no += 1
@@ -340,10 +357,17 @@ def main(kinds=("hourly", "daily"), budget_min=25):
                     pending.pop(k, None)
                 elif cd:
                     waits.append(cd)
+                elif rec.records and rec.records[-1].get("reason") == "auth_expired":
+                    auth_dead = True
+                    break
                 else:
                     waits.append(300)      # 没解析到就按 5 分钟兜底
                 open_wallet(page)
 
+            if auth_dead:
+                print("\n登录态失效：S_COOKIE 已过期（/api/wallet 401）。"
+                      "重新登录并更新 Secret 后再跑。")
+                break
             if not pending:
                 break
             sleep_s = min(waits) + 20 if waits else 300
@@ -368,6 +392,8 @@ def main(kinds=("hourly", "daily"), budget_min=25):
         print("\n结束。未完成:", list(pending) if pending else "无")
         rec.summary()
         ctx.close()
+        if auth_dead:
+            return 2
         return 0 if not pending else 1
 
 

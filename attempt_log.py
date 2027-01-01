@@ -37,6 +37,7 @@ import time
 
 # 失败原因枚举 —— 便于统计和定位
 REASONS = {
+    "auth_expired":       "登录态失效（S_COOKIE 过期，/api/wallet 401）",
     "success":            "领取成功",
     "already":            "已领过/不可领",
     "no_button":          "找不到领取按钮",
